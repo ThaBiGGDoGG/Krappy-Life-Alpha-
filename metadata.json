@@ -1,0 +1,6 @@
+{
+  "name": "Krappy Life",
+  "description": "Gritty urban pixel-art survival simulator and interactive 3D ragdoll idle game.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

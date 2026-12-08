@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Krappy Life</string>
+    <string name="tagline_urban">Gritty Urban Ragdoll Survival</string>
+    <string name="sign_in_subtitle">Sign in with Google to save Krappy\'s survival progress, wardrobe, and apartment upgrades across devices.</string>
+    <string name="sign_in_button">Sign in with Google</string>
+    <string name="sign_out_button">Sign out</string>
+    <string name="tab_apartment">Apt</string>
+    <string name="tab_shop">Pawn Depot</string>
+    <string name="tab_wardrobe">Gear</string>
+    <string name="tab_minigame">Arcade</string>
+    <string name="tab_missions">Daily</string>
+    <string name="stat_happiness">HAPPINESS</string>
+    <string name="stat_energy">ENERGY</string>
+    <string name="stat_hunger">HUNGER</string>
+    <string name="stat_sleep">SLEEP</string>
+    <string name="stat_hygiene">HYGIENE</string>
+    <string name="action_feed">Feed</string>
+    <string name="action_sleep">Nap</string>
+    <string name="action_wake">Wake</string>
+    <string name="action_wash">Wash</string>
+    <string name="action_sit">Chair</string>
+    <string name="action_revive">Revive Krappy</string>
+    <string name="sound_mute">Mute audio</string>
+    <string name="sound_unmute">Unmute audio</string>
+    <string name="tab_map">Map</string>
+    <string name="tab_store">Store</string>
+    <string name="tab_skyscraper">Tower</string>
+    <string name="tab_auction">Auction</string>
+    <string name="tab_admin">Admin</string>
+    <string name="nav_market">Market</string>
+    <string name="nav_hustle">Arcade</string>
+    <string name="nav_life">Life</string>
+    <string name="action_tag">Tag</string>
+    <string name="tag_mode_title">Spray Mode</string>
+    <string name="vandalism_risk_label">Vandalism Risk</string>
+    <string name="new_wall_art_label">New Art</string>
+</resources>

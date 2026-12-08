@@ -1,0 +1,241 @@
+{
+  "entities": {
+    "KrappySave": {
+      "title": "KrappySave",
+      "description": "Persistent survival state, wardrobe, apartment furniture, and mini-game progress for a user's Krappy Life session.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the player."
+        },
+        "hunger": {
+          "type": "number",
+          "description": "Hunger level from 0 to 100."
+        },
+        "sleep": {
+          "type": "number",
+          "description": "Sleep/rest level from 0 to 100."
+        },
+        "hygiene": {
+          "type": "number",
+          "description": "Hygiene/cleanliness level from 0 to 100."
+        },
+        "happiness": {
+          "type": "number",
+          "description": "Happiness/morale level from 0 to 100."
+        },
+        "energy": {
+          "type": "number",
+          "description": "Daily energy level from 0 to 100."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "In-game Street Bucks currency earned from mini-games."
+        },
+        "totalEarned": {
+          "type": "integer",
+          "description": "Cumulative Street Bucks earned."
+        },
+        "totalSpent": {
+          "type": "integer",
+          "description": "Cumulative Street Bucks spent."
+        },
+        "cashTransactions": {
+          "type": "array",
+          "description": "Recent Street Bucks transactions (up to 30 entries)."
+        },
+        "comfortRating": {
+          "type": "integer",
+          "description": "Apartment comfort rating from 0 to 100."
+        },
+        "highScore": {
+          "type": "integer",
+          "description": "Highest Street Hustle mini-game score."
+        },
+        "dayCount": {
+          "type": "integer",
+          "description": "Current survival day number."
+        },
+        "weather": {
+          "type": "string",
+          "enum": ["CLEAR", "RAIN", "SMOG", "STORM", "SUNNY"],
+          "description": "Current urban weather cycle state."
+        },
+        "equippedHatId": {
+          "type": "string",
+          "description": "ID of equipped hat item."
+        },
+        "equippedShirtId": {
+          "type": "string",
+          "description": "ID of equipped shirt item."
+        },
+        "equippedPantsId": {
+          "type": "string",
+          "description": "ID of equipped pants item."
+        },
+        "equippedShoesId": {
+          "type": "string",
+          "description": "ID of equipped shoes item."
+        },
+        "equippedAccessoryId": {
+          "type": "string",
+          "description": "ID of equipped accessory item (empty if none)."
+        },
+        "ownedItemIds": {
+          "type": "array",
+          "description": "List of purchased clothing and accessory item IDs."
+        },
+        "ownedFurnitureIds": {
+          "type": "array",
+          "description": "List of purchased apartment furniture IDs."
+        },
+        "furnitureCondition": {
+          "type": "object",
+          "description": "Map of owned furniture ID to current durability percentage (0 to 100)."
+        },
+        "doorCondition": {
+          "type": "number",
+          "description": "Apartment door durability percentage (0 to 100)."
+        },
+        "windowCondition": {
+          "type": "number",
+          "description": "Apartment window glass durability percentage (0 to 100)."
+        },
+        "lastTickEpochMs": {
+          "type": "integer",
+          "description": "Epoch timestamp in milliseconds of the last survival simulation tick."
+        },
+        "dailyMissionDateKey": {
+          "type": "string",
+          "description": "Local calendar date key (YYYY-MM-DD) for the active daily mission rotation."
+        },
+        "dailyMissions": {
+          "type": "array",
+          "description": "List of active random daily mission tasks, progress, rewards, and claim flags."
+        },
+        "dailyStreak": {
+          "type": "integer",
+          "description": "Consecutive days with completed daily missions."
+        },
+        "dailyAllClearBonusClaimed": {
+          "type": "boolean",
+          "description": "Whether the all-3-missions daily completion bonus was claimed for the active date."
+        },
+        "karma": {
+          "type": "integer",
+          "description": "Cumulative Street Cred / Karma score tracking positive caretaking and mission choices."
+        },
+        "karmaLog": {
+          "type": "array",
+          "description": "Recent history of Karma-affecting interactions."
+        },
+        "scrapsCollected": {
+          "type": "integer",
+          "description": "Cumulative scraps collected from scavenging, sorting yard, and dumpsters."
+        },
+        "scrapCategoryCounts": {
+          "type": "object",
+          "description": "Per-category count of scraps gathered across metals, recyclables, tech, food, care items, and alley salvage."
+        },
+        "minigamesCompleted": {
+          "type": "integer",
+          "description": "Total completed arcade and location minigame rounds."
+        },
+        "claimedAchievementIds": {
+          "type": "array",
+          "description": "List of claimed achievement badge IDs."
+        },
+        "claimedDealIds": {
+          "type": "array",
+          "description": "Tokens of claimed daily, weekly, monthly, and limited-time discounted shop deals."
+        },
+        "proScannerUnlocked": {
+          "type": "boolean",
+          "description": "Whether permanent infinite scanner battery upgrade is owned."
+        },
+        "scannerManualPowerOff": {
+          "type": "boolean",
+          "description": "Whether the player manually turned off the police scanner."
+        },
+        "autoWashUnlocked": {
+          "type": "boolean",
+          "description": "Whether Auto-Wash & Workout Boost upgrade is owned."
+        },
+        "unbreakableGearUnlocked": {
+          "type": "boolean",
+          "description": "Whether Unbreakable Gear Kit upgrade is owned."
+        },
+        "bigCashStashUnlocked": {
+          "type": "boolean",
+          "description": "Whether Big Hustler Cash Stash upgrade was claimed."
+        },
+        "unlimitedPlaysUnlocked": {
+          "type": "boolean",
+          "description": "Whether Unlimited Daily Plays upgrade is owned."
+        },
+        "vipPassUnlocked": {
+          "type": "boolean",
+          "description": "Whether VIP Ad-Free Pass is owned."
+        },
+        "activeApartmentTheme": {
+          "type": "string",
+          "description": "Currently active apartment theme ID."
+        },
+        "unlockedApartmentThemes": {
+          "type": "array",
+          "description": "List of unlocked apartment theme IDs."
+        },
+        "dailyMinigamePlaysDateKey": {
+          "type": "string",
+          "description": "Date key for daily location minigame play limits."
+        },
+        "dailyMinigamePlaysUsed": {
+          "type": "integer",
+          "description": "Number of location minigame plays used today."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial save creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last save update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "hunger",
+        "sleep",
+        "hygiene",
+        "happiness",
+        "energy",
+        "coins",
+        "comfortRating",
+        "highScore",
+        "dayCount",
+        "weather",
+        "equippedHatId",
+        "equippedShirtId",
+        "equippedPantsId",
+        "equippedShoesId",
+        "equippedAccessoryId",
+        "ownedItemIds",
+        "ownedFurnitureIds",
+        "lastTickEpochMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/KrappySave"
+      },
+      "description": "User-isolated Krappy Life save state document keyed by Firebase Auth UID."
+    }
+  }
+}
