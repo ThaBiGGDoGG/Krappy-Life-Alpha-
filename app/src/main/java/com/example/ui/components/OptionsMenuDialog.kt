@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,7 +19,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Lock
@@ -64,6 +69,8 @@ import com.example.ui.theme.NeonRed
 import com.example.ui.theme.RainCyan
 import com.example.ui.theme.SteelPanel
 import com.example.ui.theme.StreetAmber
+import com.example.viewmodel.CloudSyncStatus
+import com.example.viewmodel.SyncPhase
 
 @Composable
 fun OptionsMenuDialog(
@@ -77,6 +84,9 @@ fun OptionsMenuDialog(
     onOpenAdminPanel: () -> Unit = {},
     onOpenDiscordPresence: () -> Unit = {},
     onOpenAchievements: () -> Unit = {},
+    syncStatus: CloudSyncStatus? = null,
+    onOpenSyncStatus: () -> Unit = {},
+    onTriggerMoralDilemma: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val sfx = LocalSoundEffectManager.current
@@ -409,6 +419,36 @@ fun OptionsMenuDialog(
                     )
                 }
 
+                Button(
+                    onClick = {
+                        sfx?.playButtonClick()
+                        onTriggerMoralDilemma()
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SteelPanel,
+                        contentColor = ChalkWhite,
+                    ),
+                    border = BorderStroke(1.5.dp, StreetAmber),
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("options_trigger_dilemma_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Balance,
+                        contentDescription = "Trigger Moral Dilemma",
+                        tint = StreetAmber,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "TRIGGER MORAL DILEMMA (TEST)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+
                 if (isAdminUser) {
                     Column(
                         modifier = Modifier
@@ -450,6 +490,46 @@ fun OptionsMenuDialog(
                             )
                         }
                     }
+                }
+
+                val syncAccent = when (syncStatus?.phase) {
+                    SyncPhase.SYNCED -> BodegaGreen
+                    SyncPhase.ERROR -> NeonRed
+                    SyncPhase.QUEUED_LOCAL -> StreetAmber
+                    else -> RainCyan
+                }
+                val syncIcon = when (syncStatus?.phase) {
+                    SyncPhase.SYNCED -> Icons.Default.CloudDone
+                    SyncPhase.ERROR -> Icons.Default.CloudOff
+                    else -> Icons.Default.CloudSync
+                }
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenSyncStatus()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SteelPanel,
+                        contentColor = syncAccent,
+                    ),
+                    border = BorderStroke(1.5.dp, syncAccent),
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("options_cloud_sync_button"),
+                ) {
+                    Icon(
+                        imageVector = syncIcon,
+                        contentDescription = "Cloud Sync & Save Status",
+                        tint = syncAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "CLOUD SYNC STATUS (${syncStatus?.phase?.label ?: "LIVE"})",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    )
                 }
 
                 Button(

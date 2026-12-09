@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import com.example.model.GraffitiStickerCatalog
 import com.example.model.KrappySave
 import com.example.model.ShopItem
+import com.example.simulation.CrateEngine
+import com.example.simulation.CrateTier
 import com.example.simulation.InventoryEngine
 import com.example.simulation.KarmaEngine
 import com.example.simulation.StoreProduct
@@ -57,7 +59,9 @@ import com.example.simulation.StorefrontEngine
 import com.example.simulation.ThemeOption
 import com.example.ui.components.PixelConsumableObjectIcon
 import com.example.ui.components.PixelPanel
+import com.example.ui.components.crateMarketplaceItems
 import com.example.ui.components.parseHexColor
+import com.example.ui.components.rememberCrateSaleClockMs
 import com.example.ui.theme.AshGrey
 import com.example.ui.theme.AsphaltBlack
 import com.example.ui.theme.BodegaGreen
@@ -80,10 +84,17 @@ fun StorefrontScreen(
     onUseConsumableFromInventory: (ShopItem) -> Unit = {},
     onPurchaseSticker: (String) -> Unit = {},
     onApplySticker: (String) -> Unit = {},
+    onPurchaseCrateIap: (CrateTier) -> Unit = {},
+    onPurchaseCrateCoins: (CrateTier) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember {
-        mutableStateOf(if (catalog.isNotEmpty()) StoreTab.FOOD_DRINKS else StoreTab.UPGRADES)
+        mutableStateOf(if (catalog.isNotEmpty()) StoreTab.CRATES else StoreTab.UPGRADES)
+    }
+
+    val crateClockMs = rememberCrateSaleClockMs()
+    val crateSaleWindow = remember(crateClockMs / 1000L) {
+        CrateEngine.currentSaleWindow(crateClockMs)
     }
 
     val foodAndDrinkItems = remember(catalog) { catalog.filter { it.isFoodOrDrink } }
@@ -188,6 +199,14 @@ fun StorefrontScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (selectedTab) {
+                StoreTab.CRATES -> {
+                    crateMarketplaceItems(
+                        save = save,
+                        saleWindow = crateSaleWindow,
+                        onPurchaseCrateIap = onPurchaseCrateIap,
+                        onPurchaseCrateCoins = onPurchaseCrateCoins,
+                    )
+                }
                 StoreTab.FOOD_DRINKS -> {
                     item(key = "food_drinks_note") {
                         Text(
@@ -351,6 +370,7 @@ fun StorefrontScreen(
 }
 
 enum class StoreTab(val label: String) {
+    CRATES("CRATES"),
     FOOD_DRINKS("FOOD & DRINKS"),
     CLEANING("CLEANING"),
     STICKERS("STICKERS"),

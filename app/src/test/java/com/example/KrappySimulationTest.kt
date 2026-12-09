@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import com.example.audio.GameplaySoundEnvironment
 import com.example.audio.LaRadioStation
 import com.example.audio.SoundEffect
@@ -30,6 +31,7 @@ import com.example.simulation.DoorDashVisitState
 import com.example.simulation.FireEscapeStage
 import com.example.simulation.HomeObjectKind
 import com.example.simulation.HomeObjectState
+import com.example.simulation.IdleJunkCollectorEngine
 import com.example.simulation.InventoryContainer
 import com.example.simulation.InventoryEngine
 import com.example.simulation.MinecraftCursorState
@@ -738,7 +740,7 @@ class KrappySimulationTest {
 
     @Test
     fun `gameplay environments and trash sort arcade metadata are properly configured`() {
-        assertEquals(7, GameplaySoundEnvironment.entries.size)
+        assertEquals(8, GameplaySoundEnvironment.entries.size)
         assertEquals("TRASH SORT", ArcadeGameMode.SCRAP.title)
         assertEquals(LocationGameType.SCRAP_SORTING, ArcadeGameMode.SCRAP.locationGameType)
         assertEquals("TRASH & RECYCLE SORT", LocationGameType.SCRAP_SORTING.title)
@@ -1426,6 +1428,104 @@ class KrappySimulationTest {
         assertTrue("Food (hunger) should stay well above 80% after 2 mins", afterTwoMin.hunger > 80.0)
         assertTrue("Hygiene should stay well above 80% after 2 mins", afterTwoMin.hygiene > 80.0)
         assertTrue("Mood (happiness) should stay well above 78% even in rain after 2 mins", afterTwoMin.happiness > 78.0)
+    }
+
+    @Test
+    fun `idle junk crew generates passive cash over time, respects cap, and supports hiring upgrades`() {
+        val baseSave = KrappySave(
+            coins = 500L,
+            bumCollectorsCount = 1,
+            raccoonCollectorsCount = 1,
+            junkCartUpgradeLevel = 1,
+            pendingJunkCash = 0L,
+            pendingJunkCount = 0L,
+        )
+        val ratesLvl1 = IdleJunkCollectorEngine.computeRates(baseSave)
+        assertTrue("Passive crew must generate positive coins per minute", ratesLvl1.coinsPerMinute > 0.0)
+
+        val tick = IdleJunkCollectorEngine.tickIdleCollectors(
+            save = baseSave,
+            elapsedSec = 90.0,
+            progressCarry = 0.0,
+            nowEpochMs = 100_000L,
+            random = Random(42),
+        )
+        assertTrue("Crew must collect scrap items over 90s", tick.itemsAdded > 0L)
+        assertTrue("Crew must earn pending cash over 90s", tick.coinsAdded > 0L)
+        assertTrue(tick.updatedSave.pendingJunkCash <= ratesLvl1.maxStashCoins)
+
+        // Collecting stash pays out to wallet & resets pending stash
+        val collected = IdleJunkCollectorEngine.collectStash(tick.updatedSave, nowEpochMs = 105_000L)
+        assertNotNull(collected)
+        assertEquals(tick.updatedSave.pendingJunkCash, collected!!.collectedCoins)
+        assertEquals(baseSave.coins + collected.collectedCoins, collected.updatedSave.coins)
+        assertEquals(0L, collected.updatedSave.pendingJunkCash)
+        assertEquals(0L, collected.updatedSave.pendingJunkCount)
+
+        // Hire Urban Bum, Adopt Stray Raccoon, Upgrade Cart -> boosts rate and stash capacity
+        val withBum = IdleJunkCollectorEngine.hireUrbanBum(collected.updatedSave, nowEpochMs = 110_000L)
+        assertNotNull(withBum)
+        assertEquals(2, withBum!!.bumCollectorsCount)
+
+        val withRaccoon = IdleJunkCollectorEngine.adoptStrayRaccoon(withBum, nowEpochMs = 115_000L)
+        assertNotNull(withRaccoon)
+        assertEquals(2, withRaccoon!!.raccoonCollectorsCount)
+
+        val withCart = IdleJunkCollectorEngine.upgradeJunkCart(withRaccoon, nowEpochMs = 120_000L)
+        assertNotNull(withCart)
+        assertEquals(2, withCart!!.junkCartUpgradeLevel)
+
+        val ratesUpgraded = IdleJunkCollectorEngine.computeRates(withCart)
+        assertTrue(ratesUpgraded.coinsPerMinute > ratesLvl1.coinsPerMinute * 1.5)
+        assertTrue(ratesUpgraded.maxStashCoins > ratesLvl1.maxStashCoins)
+
+        // Exceeding long offline duration clamps at stash cap
+        val longTick = IdleJunkCollectorEngine.tickIdleCollectors(
+            save = withCart,
+            elapsedSec = 3600.0,
+            random = Random(7),
+        )
+        assertEquals(ratesUpgraded.maxStashCoins, longTick.updatedSave.pendingJunkCash)
+        assertTrue(longTick.stashFull)
+    }
+
+    @Test
+    fun `ragdoll sandbox blasts, shake quakes, and obstacle steps launch and bound all nodes`() {
+        val ragdoll = RagdollPhysics()
+        val w = 720f
+        val h = 640f
+        val floorY = h * 0.87f
+        ragdoll.initIfNeeded(w * 0.5f, floorY, h)
+
+        val pelvisBefore = ragdoll.pelvisCenter()
+        val blasted = ragdoll.applyRadialExplosion(
+            originX = pelvisBefore.x - 18f,
+            originY = pelvisBefore.y + 12f,
+            radius = 400f,
+            strength = 28f,
+        )
+        assertTrue("Radial explosion near torso must hit ragdoll", blasted)
+
+        val obstacle = Rect(left = 20f, top = floorY - 82f, right = 132f, bottom = floorY)
+        var maxSpeedObserved = 0f
+        repeat(15) {
+            val imp = ragdoll.stepSandboxRagdoll(
+                boundsW = w,
+                boundsH = h,
+                floorY = floorY,
+                gravityScale = 1f,
+                obstacles = listOf(obstacle),
+            )
+            maxSpeedObserved = maxOf(maxSpeedObserved, imp, ragdoll.currentSpeed())
+            ragdoll.nodes.forEach { n ->
+                assertTrue("X must stay inside arena bounds", n.x >= n.radius + 9.5f && n.x <= w - n.radius - 9.5f)
+                assertTrue("Y must stay inside arena bounds", n.y >= n.radius + 9.5f && n.y <= floorY - n.radius + 0.5f)
+            }
+        }
+        assertTrue("Blast must induce noticeable ragdoll speed", maxSpeedObserved > 5f)
+
+        ragdoll.applyShakeQuake(dirX = 1.0f, dirY = -0.9f, intensity = 25f)
+        assertTrue("Shake quake must impart upward/lateral velocity", ragdoll.currentSpeed() > 6f)
     }
 }
 

@@ -286,6 +286,8 @@ fun KrappyRagdollCanvas(
     val previouslyRivalSpotIds = remember { mutableStateOf<Set<String>>(emptySet()) }
     var isPressSprayingActive by remember { mutableStateOf(false) }
     var activePressSprayPos by remember { mutableStateOf<Offset?>(null) }
+    var krappySprayVisualTimerSec by remember { mutableFloatStateOf(0f) }
+    var krappySprayColorHex by remember { mutableStateOf("#FF1744") }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -834,6 +836,15 @@ fun KrappyRagdollCanvas(
                         }
                     }
 
+                    if (krappySprayVisualTimerSec > 0f) {
+                        krappySprayVisualTimerSec = (krappySprayVisualTimerSec - dtSec).coerceAtLeast(0f)
+                    }
+                    val isHoldingCanForStep = !latestSleeping && !latestKnockedOut && (
+                        latestIsTagModeActive || sprayingWallSpotId != null || isPressSprayingActive || krappySprayVisualTimerSec > 0f
+                        )
+                    val sprayTargetForStep = activeSprayWorldPos
+                        ?: activePressSprayPos?.let { Offset(it.x + cameraScrollX, it.y) }
+
                     ragdoll.step(
                         boundsW = worldW,
                         boundsH = h,
@@ -848,6 +859,8 @@ fun KrappyRagdollCanvas(
                         storedFurnitureIds = latestStoredFurnitureIds,
                         lockedFurnitureIds = latestLockedFurnitureIds,
                         savedFurniturePositions = latestFurniturePositions,
+                        isHoldingSprayCan = isHoldingCanForStep,
+                        sprayTargetPos = sprayTargetForStep,
                     )
 
                     if (needsInitialCoverPick && ragdoll.homeObjects.isNotEmpty() && ragdoll.nodes.size == 15) {
@@ -1293,8 +1306,8 @@ fun KrappyRagdollCanvas(
                         val floorY = size.height * 0.85f
                         val worldDown = Offset(down.position.x + cameraScrollX, down.position.y)
 
-                        val onWallArt = latestWallArtSpots.any { piece ->
-                            if (!piece.isInteractiveForSpray) return@any false
+                        val hitWallArtPiece = latestWallArtSpots.firstOrNull { piece ->
+                            if (!piece.isInteractiveForSpray) return@firstOrNull false
                             val cx = worldW * piece.xFrac
                             val cy = floorY * piece.yFrac
                             val tol = if (latestIsTagModeActive) 34f else 18f
@@ -1305,12 +1318,24 @@ fun KrappyRagdollCanvas(
                                 cy + piece.heightPx * 0.65f + tol,
                             ).contains(worldDown)
                         }
+                        val onWallArt = hitWallArtPiece != null
 
                         val isTaggingPress = onWallArt || latestIsTagModeActive
                         if (isTaggingPress) {
                             isPressSprayingActive = true
                             activePressSprayPos = down.position
+                            krappySprayVisualTimerSec = 0.55f
+                            hitWallArtPiece?.let { krappySprayColorHex = it.primaryHex }
                             currentOnSprayPressHaptic()
+                            val downNowMs = System.currentTimeMillis()
+                            if (downNowMs - lastSprayClackAtMs >= 160L) {
+                                lastSprayClackAtMs = downNowMs
+                                currentOnSprayCanClack()
+                            }
+                            if (onWallArt && downNowMs - lastSprayHissAtMs >= 155L) {
+                                lastSprayHissAtMs = downNowMs
+                                currentOnSpraySound()
+                            }
                         }
 
                         try {
@@ -1319,6 +1344,11 @@ fun KrappyRagdollCanvas(
                                 val activePointer = event.changes.firstOrNull { it.pressed } ?: break
                                 if (isPressSprayingActive) {
                                     activePressSprayPos = activePointer.position
+                                    val holdNowMs = System.currentTimeMillis()
+                                    if (onWallArt && holdNowMs - lastSprayHissAtMs >= 165L) {
+                                        lastSprayHissAtMs = holdNowMs
+                                        currentOnSpraySound()
+                                    }
                                 }
                             }
                         } finally {
@@ -1504,6 +1534,8 @@ fun KrappyRagdollCanvas(
                                 radius = 2.6f + (idx % 3) * 1.3f,
                             )
                         }
+                        krappySprayVisualTimerSec = 0.65f
+                        krappySprayColorHex = tappedWallArt.primaryHex
                         currentOnSprayCanClack()
                         currentOnSpraySound()
                         currentOnWallTagStroke(tappedWallArt.id, 0.22f)
@@ -2013,6 +2045,19 @@ fun KrappyRagdollCanvas(
                     ragdoll.isActivelyCrouchedInStealth &&
                     !ragdoll.isGrabbed()
 
+                val isHoldingSprayCanNow = !isSleeping && !SurvivalEngine.isKnockedOut(save) && (
+                    isTagModeActive || sprayingWallSpotId != null || isPressSprayingActive || krappySprayVisualTimerSec > 0f
+                    )
+                val isActivelySprayingNow = !isSleeping && !SurvivalEngine.isKnockedOut(save) && (
+                    sprayingWallSpotId != null || krappySprayVisualTimerSec > 0f ||
+                        (isPressSprayingActive && activePressSprayPos != null && isTagModeActive)
+                    )
+                val activeCanHex = sprayingWallSpotId?.let { id ->
+                    wallArtSpots.firstOrNull { it.id == id }?.primaryHex
+                } ?: wallArtSpots.firstOrNull { it.isInteractiveForSpray }?.primaryHex
+                    ?: krappySprayColorHex
+                val activeSprayCanColor = parseHexColor(activeCanHex, Color(0xFFFF1744))
+
                 if (drawKrappyBehindFurniture && ragdoll.nodes.size == 15) {
                     drawKrappyRagdoll3D(
                         ragdoll = ragdoll,
@@ -2036,6 +2081,9 @@ fun KrappyRagdollCanvas(
                         isKnockedOut = SurvivalEngine.isKnockedOut(save),
                         isFlailing = ragdoll.isGrabbed() || ragdoll.currentSpeed() > 7.5f,
                         isEating = ragdoll.isEatingAnimationActive() || krappyEatingTimerSec > 0f,
+                        isHoldingSprayCan = isHoldingSprayCanNow,
+                        isActivelySpraying = isActivelySprayingNow,
+                        sprayCanColor = activeSprayCanColor,
                         timeSec = timeSec,
                     )
                 }
@@ -2187,6 +2235,9 @@ fun KrappyRagdollCanvas(
                         isKnockedOut = SurvivalEngine.isKnockedOut(save),
                         isFlailing = ragdoll.isGrabbed() || ragdoll.currentSpeed() > 7.5f,
                         isEating = ragdoll.isEatingAnimationActive() || krappyEatingTimerSec > 0f,
+                        isHoldingSprayCan = isHoldingSprayCanNow,
+                        isActivelySpraying = isActivelySprayingNow,
+                        sprayCanColor = activeSprayCanColor,
                         timeSec = timeSec,
                     )
                     // Draw food/drink item held in Krappy's right hand while chewing + flying bite crumbs
@@ -3102,6 +3153,9 @@ internal fun DrawScope.drawKrappyRagdoll3D(
     isHoldingMic: Boolean = false,
     hasGarbageBag: Boolean = false,
     garbageBagFillCount: Int = 0,
+    isHoldingSprayCan: Boolean = false,
+    isActivelySpraying: Boolean = false,
+    sprayCanColor: Color = Color(0xFFFF1744),
     timeSec: Float,
 ) {
     val n = ragdoll.nodes
@@ -3654,6 +3708,103 @@ internal fun DrawScope.drawKrappyRagdoll3D(
         drawCircle(outlineColor, 6f, Offset(micX - 2f, micY + 12f), style = Stroke(1.8f))
         drawCircle(skinColor, 5.5f, Offset(micX + 1f, micY + 19f))
         drawCircle(outlineColor, 5.5f, Offset(micX + 1f, micY + 19f), style = Stroke(1.8f))
+    }
+
+    if (isHoldingSprayCan && !hasOpenMoneyBag && !hasPaperPlate && !hasDiceCup && !isHoldingMic && !hasGarbageBag) {
+        val dir = if (rHa.x >= head.x - 4f) 1f else -1f
+        val canCenterX = rHa.x + dir * 4f
+        val canCenterY = rHa.y - 4f
+        val canW = 13f
+        val canH = 26f
+
+        // Cylinder body with vertical metallic + colored paint label
+        drawRoundRect(
+            brush = Brush.horizontalGradient(
+                listOf(Color(0xFF1F2937), sprayCanColor, sprayCanColor.copy(alpha = 0.82f), Color(0xFF111827)),
+                startX = canCenterX - canW * 0.5f,
+                endX = canCenterX + canW * 0.5f,
+            ),
+            topLeft = Offset(canCenterX - canW * 0.5f, canCenterY - canH * 0.45f),
+            size = Size(canW, canH),
+            cornerRadius = CornerRadius(3f, 3f),
+        )
+        // Label accent band & tag drip stripe
+        drawRect(
+            color = Color(0xFF0F172A),
+            topLeft = Offset(canCenterX - canW * 0.48f, canCenterY - 2f),
+            size = Size(canW * 0.96f, 6.5f),
+        )
+        drawRect(
+            color = Color(0xFFFDE047),
+            topLeft = Offset(canCenterX - canW * 0.36f, canCenterY - 0.5f),
+            size = Size(canW * 0.72f, 3f),
+        )
+        // Brushed aluminum shoulder dome
+        drawArc(
+            color = Color(0xFFE2E8F0),
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(canCenterX - canW * 0.46f, canCenterY - canH * 0.62f),
+            size = Size(canW * 0.92f, 10f),
+        )
+        // Pressurized plastic spray nozzle cap & orifice dot
+        val nozzleLeft = canCenterX - 3.6f
+        val nozzleTop = canCenterY - canH * 0.78f
+        drawRect(
+            color = Color.White,
+            topLeft = Offset(nozzleLeft, nozzleTop),
+            size = Size(7.2f, 6f),
+        )
+        drawRect(
+            color = Color(0xFF111827),
+            topLeft = Offset(if (dir > 0f) nozzleLeft + 4.4f else nozzleLeft + 0.6f, nozzleTop + 1.5f),
+            size = Size(2.4f, 2.4f),
+        )
+        // Metallic cylinder outline
+        drawRoundRect(
+            color = outlineColor,
+            topLeft = Offset(canCenterX - canW * 0.5f, canCenterY - canH * 0.45f),
+            size = Size(canW, canH),
+            cornerRadius = CornerRadius(3f, 3f),
+            style = Stroke(1.8f),
+        )
+        // Grip fingers holding cylinder
+        drawCircle(skinColor, 5.2f, Offset(canCenterX - dir * 1.5f, canCenterY + 3f))
+        drawCircle(outlineColor, 5.2f, Offset(canCenterX - dir * 1.5f, canCenterY + 3f), style = Stroke(1.6f))
+
+        // Active aerosol spray fan & floating droplets bursting out of the nozzle
+        if (isActivelySpraying) {
+            val nozzleX = if (dir > 0f) nozzleLeft + 7.5f else nozzleLeft - 0.5f
+            val nozzleY = nozzleTop + 2.5f
+            val pulse = 0.65f + 0.35f * sin(timeSec * 36f)
+            val fanPath = Path().apply {
+                moveTo(nozzleX, nozzleY)
+                lineTo(nozzleX + dir * (28f + pulse * 10f), nozzleY - 14f)
+                lineTo(nozzleX + dir * (32f + pulse * 12f), nozzleY + 12f)
+                close()
+            }
+            drawPath(
+                path = fanPath,
+                brush = Brush.horizontalGradient(
+                    if (dir > 0f) {
+                        listOf(sprayCanColor.copy(alpha = 0.72f), sprayCanColor.copy(alpha = 0.08f))
+                    } else {
+                        listOf(sprayCanColor.copy(alpha = 0.08f), sprayCanColor.copy(alpha = 0.72f))
+                    },
+                ),
+            )
+            for (dIdx in 0..4) {
+                val frac = ((timeSec * 5.2f + dIdx * 0.21f) % 1f)
+                val mx = nozzleX + dir * (8f + frac * 28f)
+                val my = nozzleY + (dIdx - 2) * (3.8f * frac)
+                drawCircle(
+                    color = sprayCanColor.copy(alpha = (1f - frac).coerceIn(0f, 0.85f)),
+                    radius = 1.8f + (dIdx % 2) * 0.9f,
+                    center = Offset(mx, my),
+                )
+            }
+        }
     }
 
     if (hasGarbageBag) {

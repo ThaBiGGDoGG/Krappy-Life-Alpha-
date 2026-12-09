@@ -77,6 +77,8 @@ import com.example.simulation.NeighborChoice
 import com.example.simulation.NeighborVisitState
 import com.example.simulation.PoliceChoice
 import com.example.simulation.PoliceVisitState
+import com.example.simulation.UrbanEncounterChoice
+import com.example.simulation.UrbanEncounterState
 import com.example.ui.theme.AshGrey
 import com.example.ui.theme.AsphaltBlack
 import com.example.ui.theme.BodegaGreen
@@ -99,6 +101,9 @@ fun activeDoorwayEventKey(session: KrappySessionState): String? {
     session.neighborVisit?.takeIf { !it.resolved && it.secondsRemaining > 0 }?.let { neighbor ->
         return "neighbor_${neighbor.visitId}_${neighbor.doorOpened}"
     }
+    session.urbanEncounter?.takeIf { !it.resolved && it.secondsRemaining > 0 }?.let { enc ->
+        return "encounter_${enc.encounterSeq}"
+    }
     return null
 }
 
@@ -120,6 +125,11 @@ private sealed interface ActiveDoorwayAlert {
         override val secondsRemaining: Int get() = visit.secondsRemaining
         override val maxDurationSec: Int get() = 20
     }
+
+    data class UrbanEncounter(val encounter: UrbanEncounterState) : ActiveDoorwayAlert {
+        override val secondsRemaining: Int get() = encounter.secondsRemaining
+        override val maxDurationSec: Int get() = encounter.scenario.secondsRemaining
+    }
 }
 
 /**
@@ -139,6 +149,7 @@ fun DoorwayEventAlertOverlay(
     onDoorDashPurchase: () -> Unit,
     onDoorDashDeny: () -> Unit,
     onNeighborChoice: (NeighborChoice) -> Unit,
+    onUrbanEncounterChoice: (UrbanEncounterChoice) -> Unit,
     onMinimize: () -> Unit,
     onReopen: () -> Unit,
     topClearance: Dp = 4.dp,
@@ -155,11 +166,17 @@ fun DoorwayEventAlertOverlay(
     } else {
         null
     }
+    val activeEncounter = if (activePolice == null && activeDash == null && activeNeighbor == null) {
+        session.urbanEncounter?.takeIf { !it.resolved && it.secondsRemaining > 0 }
+    } else {
+        null
+    }
 
     val liveAlert: ActiveDoorwayAlert? = when {
         activePolice != null -> ActiveDoorwayAlert.Police(activePolice)
         activeDash != null -> ActiveDoorwayAlert.DoorDash(activeDash)
         activeNeighbor != null -> ActiveDoorwayAlert.Neighbor(activeNeighbor)
+        activeEncounter != null -> ActiveDoorwayAlert.UrbanEncounter(activeEncounter)
         else -> null
     }
 
@@ -280,6 +297,17 @@ fun DoorwayEventAlertOverlay(
                                 compactMode = compactMode,
                             )
                         }
+
+                        is ActiveDoorwayAlert.UrbanEncounter -> {
+                            UrbanEncounterEventChoiceCard(
+                                state = alert.encounter,
+                                coins = coins,
+                                maxDurationSec = alert.maxDurationSec,
+                                onChoice = onUrbanEncounterChoice,
+                                onMinimize = onMinimize,
+                                compactMode = compactMode,
+                            )
+                        }
                     }
                 }
             }
@@ -340,6 +368,16 @@ fun ActiveEventMinimizedPill(
                 "Tap notification to chat or trade",
                 n.secondsRemaining,
                 BodegaGreen,
+            )
+        }
+        session.urbanEncounter != null && !session.urbanEncounter.resolved && session.urbanEncounter.secondsRemaining > 0 -> {
+            val e = session.urbanEncounter
+            listOf(
+                "6TH ST URBAN ENCOUNTER",
+                e.scenario.title,
+                "Tap notification for survival choices",
+                e.secondsRemaining,
+                Color(android.graphics.Color.parseColor(e.scenario.accentHex)),
             )
         }
         else -> return
@@ -1071,6 +1109,185 @@ private fun NeighborEventChoiceCard(
                             maxLines = 2,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UrbanEncounterEventChoiceCard(
+    state: UrbanEncounterState,
+    coins: Long,
+    maxDurationSec: Int,
+    onChoice: (UrbanEncounterChoice) -> Unit,
+    onMinimize: () -> Unit,
+    compactMode: Boolean = false,
+) {
+    val sc = state.scenario
+    val accent = Color(android.graphics.Color.parseColor(sc.accentHex))
+    val contentPad = if (compactMode) 10.dp else 14.dp
+    val sectionGap = if (compactMode) 8.dp else 12.dp
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(AsphaltBlack)
+            .border(2.dp, accent)
+            .testTag("urban_encounter_panel"),
+    ) {
+        PopupWindowTopBar(
+            title = if (state.resolved) "ENCOUNTER RESOLVED" else sc.title,
+            accent = accent,
+            secondsRemaining = state.secondsRemaining,
+            maxDurationSec = maxDurationSec,
+            onMinimize = onMinimize,
+            compactMode = compactMode,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(start = contentPad, end = contentPad, top = contentPad, bottom = sectionGap),
+            verticalArrangement = Arrangement.spacedBy(sectionGap),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (compactMode) 24.dp else 28.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.2f))
+                            .border(1.dp, accent, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = sc.npcName,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        text = sc.npcName,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = if (compactMode) 13.sp else 15.sp,
+                        ),
+                        color = ChalkWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    color = accent.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(4.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, accent),
+                ) {
+                    Text(
+                        text = "${state.secondsRemaining}s",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ConcreteSurface)
+                    .border(1.dp, SteelPanel)
+                    .padding(if (compactMode) 8.dp else 10.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = sc.description,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = if (compactMode) 12.sp else 13.sp,
+                            lineHeight = if (compactMode) 16.sp else 18.sp,
+                        ),
+                        color = ChalkWhite,
+                    )
+                    Text(
+                        text = sc.promptQuestion,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = if (compactMode) 11.sp else 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = accent,
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = contentPad, end = contentPad, bottom = contentPad),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = { onChoice(UrbanEncounterChoice.OPTION_A) },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = AsphaltBlack),
+                shape = MaterialTheme.shapes.small,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("urban_encounter_btn_option_a"),
+            ) {
+                Text(
+                    text = sc.optionATitle,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { onChoice(UrbanEncounterChoice.OPTION_B) },
+                    colors = ButtonDefaults.buttonColors(containerColor = SteelPanel, contentColor = ChalkWhite),
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("urban_encounter_btn_option_b"),
+                ) {
+                    Text(
+                        text = sc.optionBTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                    )
+                }
+                Button(
+                    onClick = { onChoice(UrbanEncounterChoice.DISMISS) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ConcreteSurface, contentColor = AshGrey),
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(0.8f)
+                        .heightIn(min = 48.dp)
+                        .testTag("urban_encounter_btn_dismiss"),
+                ) {
+                    Text(
+                        text = "DISMISS",
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
                 }
             }
         }

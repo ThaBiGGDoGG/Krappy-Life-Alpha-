@@ -266,6 +266,12 @@ data class KrappySave(
     val minigamesCompleted: Long = 0L,
     val claimedAchievementIds: List<String> = emptyList(),
     val claimedDealIds: List<String> = emptyList(),
+    val bumCollectorsCount: Int = 1,
+    val raccoonCollectorsCount: Int = 1,
+    val junkCartUpgradeLevel: Int = 1,
+    val pendingJunkCash: Long = 0L,
+    val pendingJunkCount: Long = 0L,
+    val lastJunkCollectEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {

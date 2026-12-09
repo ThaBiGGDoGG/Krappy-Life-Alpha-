@@ -7,11 +7,10 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return (request.auth != null &&
+      return request.auth != null &&
              request.auth.uid == userId &&
              userId.size() >= 1 &&
-             userId.size() <= 128) ||
-             userId == 'krappy_guest_user';
+             userId.size() <= 128;
     }
 
     function isStat(v) {
@@ -47,7 +46,8 @@ service cloud.firestore {
     }
 
     function isValidKrappySave(d) {
-      return ((request.auth != null && d.userId == request.auth.uid) || d.userId == 'krappy_guest_user') &&
+      return request.auth != null &&
+             d.userId == request.auth.uid &&
              isStat(d.hunger) &&
              isStat(d.sleep) &&
              isStat(d.hygiene) &&
@@ -67,24 +67,24 @@ service cloud.firestore {
              d.equippedPantsId is string &&
              d.equippedShoesId is string &&
              d.equippedAccessoryId is string &&
-             d.ownedItemIds is list && d.ownedItemIds.size() <= 60 &&
-             d.ownedFurnitureIds is list && d.ownedFurnitureIds.size() <= 30 &&
-             d.get('storedFurnitureIds', []) is list && d.get('storedFurnitureIds', []).size() <= 30 &&
-             d.get('lockedFurnitureIds', []) is list && d.get('lockedFurnitureIds', []).size() <= 30 &&
-             d.get('furniturePositions', {}) is map && d.get('furniturePositions', {}).size() <= 30 &&
-             d.get('furnitureCondition', {}) is map && d.get('furnitureCondition', {}).size() <= 30 &&
+             d.ownedItemIds is list && d.ownedItemIds.size() <= 200 &&
+             d.ownedFurnitureIds is list && d.ownedFurnitureIds.size() <= 80 &&
+             d.get('storedFurnitureIds', []) is list && d.get('storedFurnitureIds', []).size() <= 80 &&
+             d.get('lockedFurnitureIds', []) is list && d.get('lockedFurnitureIds', []).size() <= 80 &&
+             d.get('furniturePositions', {}) is map && d.get('furniturePositions', {}).size() <= 80 &&
+             d.get('furnitureCondition', {}) is map && d.get('furnitureCondition', {}).size() <= 80 &&
              d.lastTickEpochMs is int && d.lastTickEpochMs >= 0 &&
              d.get('dailyMissionDateKey', '') is string &&
              d.get('dailyStreak', 0) is int && d.get('dailyStreak', 0) >= 0 &&
-             d.get('karma', 0) is int && d.get('karma', 0) >= -1000 && d.get('karma', 0) <= 100000 &&
+             d.get('karma', 0) is int && d.get('karma', 0) >= -10000 && d.get('karma', 0) <= 10000000 &&
              d.get('karmaLog', []) is list && d.get('karmaLog', []).size() <= 10 &&
              d.get('streetCred', 0) is int && d.get('streetCred', 0) >= 0 &&
-             d.get('sprayedGraffitiIds', []) is list && d.get('sprayedGraffitiIds', []).size() <= 20 &&
+             d.get('sprayedGraffitiIds', []) is list && d.get('sprayedGraffitiIds', []).size() <= 40 &&
              d.get('scrapsCollected', 0) is int && d.get('scrapsCollected', 0) >= 0 &&
              d.get('scrapCategoryCounts', {}) is map && d.get('scrapCategoryCounts', {}).size() <= 12 &&
              d.get('minigamesCompleted', 0) is int && d.get('minigamesCompleted', 0) >= 0 &&
-             d.get('claimedAchievementIds', []) is list && d.get('claimedAchievementIds', []).size() <= 40 &&
-             d.get('claimedDealIds', []) is list && d.get('claimedDealIds', []).size() <= 30 &&
+             d.get('claimedAchievementIds', []) is list && d.get('claimedAchievementIds', []).size() <= 60 &&
+             d.get('claimedDealIds', []) is list && d.get('claimedDealIds', []).size() <= 50 &&
              d.get('windowBarsInstalled', false) is bool &&
              d.get('windowReinforcedGlass', false) is bool &&
              d.get('dailyAllClearBonusClaimed', false) is bool &&
@@ -99,6 +99,12 @@ service cloud.firestore {
              d.get('unlockedApartmentThemes', []) is list && d.get('unlockedApartmentThemes', []).size() <= 16 &&
              d.get('dailyMinigamePlaysDateKey', '') is string &&
              d.get('dailyMinigamePlaysUsed', 0) is int && d.get('dailyMinigamePlaysUsed', 0) >= 0 &&
+             d.get('bumCollectorsCount', 1) is int && d.get('bumCollectorsCount', 1) >= 0 && d.get('bumCollectorsCount', 1) <= 10 &&
+             d.get('raccoonCollectorsCount', 1) is int && d.get('raccoonCollectorsCount', 1) >= 0 && d.get('raccoonCollectorsCount', 1) <= 10 &&
+             d.get('junkCartUpgradeLevel', 1) is int && d.get('junkCartUpgradeLevel', 1) >= 1 && d.get('junkCartUpgradeLevel', 1) <= 10 &&
+             d.get('pendingJunkCash', 0) is int && d.get('pendingJunkCash', 0) >= 0 && d.get('pendingJunkCash', 0) <= 1000000 &&
+             d.get('pendingJunkCount', 0) is int && d.get('pendingJunkCount', 0) >= 0 && d.get('pendingJunkCount', 0) <= 1000000 &&
+             d.get('lastJunkCollectEpochMs', 0) is int && d.get('lastJunkCollectEpochMs', 0) >= 0 &&
              (d.get('cashTransactions', []) is list && d.get('cashTransactions', []).size() <= 30 &&
                (d.get('cashTransactions', []).size() == 0 || isValidCashTransaction(d.cashTransactions[0]))) &&
              (d.get('fridgeSlots', []) is list && d.get('fridgeSlots', []).size() <= 18 &&
@@ -141,6 +147,8 @@ service cloud.firestore {
                          'unbreakableGearUnlocked', 'bigCashStashUnlocked', 'unlimitedPlaysUnlocked',
                          'vipPassUnlocked', 'activeApartmentTheme', 'unlockedApartmentThemes',
                          'dailyMinigamePlaysDateKey', 'dailyMinigamePlaysUsed',
+                         'bumCollectorsCount', 'raccoonCollectorsCount', 'junkCartUpgradeLevel',
+                         'pendingJunkCash', 'pendingJunkCount', 'lastJunkCollectEpochMs',
                          'createdAt', 'updatedAt'
                        ]) &&
                        request.resource.data.createdAt is timestamp &&
@@ -151,8 +159,8 @@ service cloud.firestore {
 
       allow update: if isOwner(userId) &&
                        isValidKrappySave(request.resource.data) &&
-                       request.resource.data.userId == resource.data.userId &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
+                       (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId) &&
+                       (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -174,6 +182,8 @@ service cloud.firestore {
                          'unbreakableGearUnlocked', 'bigCashStashUnlocked', 'unlimitedPlaysUnlocked',
                          'vipPassUnlocked', 'activeApartmentTheme', 'unlockedApartmentThemes',
                          'dailyMinigamePlaysDateKey', 'dailyMinigamePlaysUsed',
+                         'bumCollectorsCount', 'raccoonCollectorsCount', 'junkCartUpgradeLevel',
+                         'pendingJunkCash', 'pendingJunkCount', 'lastJunkCollectEpochMs',
                          'updatedAt'
                        ]);
 

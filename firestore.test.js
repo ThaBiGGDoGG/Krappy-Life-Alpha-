@@ -266,6 +266,15 @@ test("Schema & integrity guards: reject @DocumentId id field, ghost fields, inva
     })
   );
 
+  // Partial update mirroring KrappyRepository.saveProgress (dayCount = 106)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      dayCount: 106,
+      karma: 150000,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
   // Reject negative dailyStreak or out-of-bounds karma
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).set({
@@ -276,7 +285,7 @@ test("Schema & integrity guards: reject @DocumentId id field, ghost fields, inva
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).set({
       ...base,
-      karma: -5000,
+      karma: -20000,
     })
   );
 

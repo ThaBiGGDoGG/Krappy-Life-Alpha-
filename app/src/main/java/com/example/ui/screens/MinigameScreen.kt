@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,12 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Fastfood
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.SportsKabaddi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
@@ -91,6 +94,7 @@ import com.example.ui.theme.BodegaGreen
 import com.example.ui.theme.BorderPixel
 import com.example.ui.theme.ChalkWhite
 import com.example.ui.theme.NeonRed
+import com.example.ui.theme.PixelNeonCyan
 import com.example.ui.theme.RainCyan
 import com.example.ui.theme.SilkscreenFamily
 import com.example.ui.theme.SteelPanel
@@ -131,6 +135,7 @@ enum class ArcadeGameMode(
     val accentColor: Color,
     val testTag: String,
     val locationGameType: LocationGameType? = null,
+    val isCasino: Boolean = false,
 ) {
     HUSTLE(
         title = "STREET HUSTLE",
@@ -138,6 +143,7 @@ enum class ArcadeGameMode(
         accentColor = StreetAmber,
         testTag = "tab_hustle_mode",
         locationGameType = null,
+        isCasino = false,
     ),
     SCAVENGER(
         title = "URBAN SCAVENGER",
@@ -145,6 +151,7 @@ enum class ArcadeGameMode(
         accentColor = BodegaGreen,
         testTag = "tab_scavenger_mode",
         locationGameType = null,
+        isCasino = false,
     ),
     HOT_DOG(
         title = "HOT DOG CATCH",
@@ -152,6 +159,7 @@ enum class ArcadeGameMode(
         accentColor = StreetAmber,
         testTag = "tab_arcade_hot_dog",
         locationGameType = LocationGameType.HOT_DOG_CATCH,
+        isCasino = false,
     ),
     SCRAP(
         title = "TRASH SORT",
@@ -159,6 +167,7 @@ enum class ArcadeGameMode(
         accentColor = RainCyan,
         testTag = "tab_arcade_scrap",
         locationGameType = LocationGameType.SCRAP_SORTING,
+        isCasino = false,
     ),
     FREESTYLE(
         title = "FREESTYLE BATTLE",
@@ -166,6 +175,23 @@ enum class ArcadeGameMode(
         accentColor = BodegaGreen,
         testTag = "tab_arcade_freestyle",
         locationGameType = LocationGameType.FREESTYLE_BATTLE,
+        isCasino = false,
+    ),
+    RAGDOLL_SANDBOX(
+        title = "3D RAGDOLL ARENA",
+        icon = Icons.Default.SportsKabaddi,
+        accentColor = PixelNeonCyan,
+        testTag = "tab_ragdoll_sandbox",
+        locationGameType = null,
+        isCasino = false,
+    ),
+    TERRLET_WARZ(
+        title = "TERRLET WARZ",
+        icon = Icons.Default.Casino,
+        accentColor = StreetAmber,
+        testTag = "tab_arcade_terrlet_warz",
+        locationGameType = null,
+        isCasino = true,
     ),
     DICE(
         title = "BACK-ALLEY DICE",
@@ -173,6 +199,7 @@ enum class ArcadeGameMode(
         accentColor = NeonRed,
         testTag = "tab_arcade_dice",
         locationGameType = LocationGameType.BACK_ALLEY_DICE,
+        isCasino = true,
     ),
 }
 
@@ -212,10 +239,15 @@ fun MinigameScreen(
     onArcadeModeChanged: (ArcadeGameMode) -> Unit = {},
     onArcadeRoundStart: (String) -> Unit = {},
     onShareArcadeNow: (gameTitle: String, summary: String, preferVideo: Boolean) -> Unit = { _, _, _ -> },
+    onTerrletWarzSpin: (wagerCoins: Long, payoutCoins: Long, isJackpot: Boolean) -> Unit = { _, _, _ -> },
+    onSandboxCashEarned: (coinsEarned: Long, chaosScore: Int, impactCount: Int) -> Unit = { _, _, _ -> },
+    onOpenJunkCrew: () -> Unit = {},
     initialArcadeMode: ArcadeGameMode = ArcadeGameMode.HUSTLE,
 ) {
     var activeArcadeMode by remember(initialArcadeMode) { mutableStateOf(initialArcadeMode) }
+    var showingCasinoArea by remember(initialArcadeMode) { mutableStateOf(initialArcadeMode.isCasino) }
     LaunchedEffect(activeArcadeMode) {
+        showingCasinoArea = activeArcadeMode.isCasino
         onArcadeModeChanged(activeArcadeMode)
         onArcadeRoundStart(activeArcadeMode.title)
     }
@@ -407,13 +439,93 @@ fun MinigameScreen(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Mode Selector: Horizontal Arcade Game Carousel / Chips
+        // Area Switcher: Arcade Games vs Casino Games
         val sfx = LocalSoundEffectManager.current
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(
+                color = if (!showingCasinoArea) StreetAmber else SteelPanel,
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, if (!showingCasinoArea) ChalkWhite else BorderPixel),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable {
+                        sfx?.playTabSwitch()
+                        showingCasinoArea = false
+                        if (activeArcadeMode.isCasino) {
+                            activeArcadeMode = ArcadeGameMode.HUSTLE
+                        }
+                    }
+                    .testTag("area_tab_arcade_games"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SportsEsports,
+                        contentDescription = "Arcade Games Area",
+                        tint = if (!showingCasinoArea) AsphaltBlack else StreetAmber,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "ARCADE GAMES",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = if (!showingCasinoArea) AsphaltBlack else ChalkWhite,
+                    )
+                }
+            }
+            Surface(
+                color = if (showingCasinoArea) NeonRed else SteelPanel,
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, if (showingCasinoArea) ChalkWhite else BorderPixel),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable {
+                        sfx?.playTabSwitch()
+                        showingCasinoArea = true
+                        if (!activeArcadeMode.isCasino) {
+                            activeArcadeMode = ArcadeGameMode.TERRLET_WARZ
+                        }
+                    }
+                    .testTag("area_tab_casino_games"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Casino,
+                        contentDescription = "Casino Games Area",
+                        tint = if (showingCasinoArea) ChalkWhite else NeonRed,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "CASINO GAMES",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = ChalkWhite,
+                    )
+                }
+            }
+        }
+
+        // Mode Selector: Filtered by Arcade Games vs Casino Games
+        val visibleModes = remember(showingCasinoArea) {
+            ArcadeGameMode.entries.filter { it.isCasino == showingCasinoArea }
+        }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(ArcadeGameMode.entries.toTypedArray()) { mode ->
+            items(visibleModes) { mode ->
                 val selected = activeArcadeMode == mode
                 Surface(
                     color = if (selected) mode.accentColor else SteelPanel,
@@ -456,6 +568,34 @@ fun MinigameScreen(
         }
 
         when {
+            activeArcadeMode == ArcadeGameMode.TERRLET_WARZ -> {
+                TerrletWarzScreen(
+                    save = save,
+                    onSpinSettled = onTerrletWarzSpin,
+                    onTickSfx = onDiceRollSfx,
+                    onWinSfx = onCoinCatch,
+                    onJackpotSfx = {
+                        onPlayJackpotSfx()
+                        onCrowdCheerSfx()
+                    },
+                    onMissSfx = onBrickHit,
+                    onShareWinNow = { summary ->
+                        onShareArcadeNow("Terrlet Warz", summary, false)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            activeArcadeMode == ArcadeGameMode.RAGDOLL_SANDBOX -> {
+                RagdollSandboxScreen(
+                    save = save,
+                    catalog = catalog,
+                    onBankSandboxCash = onSandboxCashEarned,
+                    onOpenJunkCrew = onOpenJunkCrew,
+                    onImpactSfx = onBrickHit,
+                    onCoinSfx = onCoinCatch,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             activeArcadeMode == ArcadeGameMode.SCAVENGER -> {
                 ScavengerGameScreen(
                     save = save,

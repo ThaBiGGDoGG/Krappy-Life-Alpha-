@@ -79,15 +79,20 @@ import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Chair
 import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Fastfood
 import androidx.compose.material.icons.filled.FormatPaint
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hardware
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalPolice
@@ -158,6 +163,7 @@ import com.example.audio.SoundManager
 import com.example.audio.SprayCanHaptics
 import com.example.data.CatalogLoader
 import com.example.data.KrappyRepository
+import com.example.data.LocalSaveBackupStore
 import com.example.model.GameSettings
 import com.example.model.KrappySave
 import com.example.model.ShopItem
@@ -170,6 +176,7 @@ import com.example.simulation.AchievementEngine
 import com.example.simulation.InventoryContainer
 import com.example.simulation.PoliceEvasionMode
 import com.example.simulation.PoliceScannerEngine
+import com.example.simulation.UrbanEncounterChoice
 import com.example.simulation.ScannerAlertSeverity
 import com.example.simulation.ScannerColorTheme
 import com.example.simulation.ScannerVisualTier
@@ -180,13 +187,17 @@ import com.example.social.GameplayReplayRecorder
 import com.example.social.LiveGameplayStreamer
 import com.example.sports.LakersGameSyncManager
 import com.example.ui.components.ApartmentInventoryBoxContent
+import com.example.ui.components.CrateOpenRevealDialog
 import com.example.ui.components.DiscordPresenceDialog
 import com.example.ui.components.DoorwayEventAlertOverlay
+import com.example.ui.components.MoralDilemmaCardOverlay
+import com.example.ui.components.RetroScanlineOverlay
 import com.example.ui.components.StealthPursuitHudBanner
 import com.example.ui.components.activeDoorwayEventKey
 import com.example.ui.components.EditAptModeBanner
 import com.example.ui.components.GameplayClipShareDialog
 import com.example.ui.components.GraffitiCustomizationDialog
+import com.example.ui.components.JunkCrewOverlayDialog
 import com.example.ui.components.MinecraftInventoryContent
 import com.example.ui.components.NowPlayingMediaControlBar
 import com.example.ui.components.OptionsMenuDialog
@@ -213,8 +224,10 @@ import com.example.ui.theme.RainCyan
 import com.example.ui.theme.SilkscreenFamily
 import com.example.ui.theme.SteelPanel
 import com.example.ui.theme.StreetAmber
+import com.example.viewmodel.CloudSyncStatus
 import com.example.viewmodel.KrappySessionState
 import com.example.viewmodel.KrappyViewModel
+import com.example.viewmodel.SyncPhase
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -232,6 +245,7 @@ enum class GameTab(val label: String, val icon: ImageVector) {
     HOLLYWOOD_STATION("STATION", Icons.Default.LocalPolice),
     SKYSCRAPER("HUB", Icons.Default.Apartment),
     ACHIEVEMENTS("BADGES", Icons.Default.EmojiEvents),
+    CLOUD_SYNC("SYNC", Icons.Default.CloudSync),
     ADMIN("ADMIN", Icons.Default.Build),
 }
 
@@ -239,10 +253,12 @@ private class KrappyViewModelFactory(
     private val repository: KrappyRepository,
     private val currentUserId: String,
     private val catalog: List<ShopItem>,
+    private val backupStore: LocalSaveBackupStore,
+    private val userEmail: String,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        return KrappyViewModel(repository, currentUserId, catalog) as T
+        return KrappyViewModel(repository, currentUserId, catalog, backupStore, userEmail) as T
     }
 }
 
@@ -257,13 +273,15 @@ fun MainGameScreen(
     val scope = rememberCoroutineScope()
     val catalog = remember { CatalogLoader.loadCatalog(context) }
     val repository = remember { KrappyRepository(context) }
+    val backupStore = remember { LocalSaveBackupStore(context) }
 
     val viewModel: KrappyViewModel = viewModel(
-        factory = KrappyViewModelFactory(repository, currentUserId, catalog),
+        factory = KrappyViewModelFactory(repository, currentUserId, catalog, backupStore, currentUserEmail),
     )
 
     val saveState by viewModel.saveStreamState.collectAsState()
     val session by viewModel.session.collectAsState()
+    val syncStatus by viewModel.syncStatus.collectAsState()
 
     val (storedWebhook, storedAutoSync) = remember { DiscordPresenceManager.loadPrefs(context) }
     var gameSettings by remember {
@@ -356,6 +374,7 @@ fun MainGameScreen(
                 MainGameContent(
                     save = save,
                     session = session,
+                    syncStatus = syncStatus,
                     catalog = catalog,
                     viewModel = viewModel,
                     soundManager = soundManager,
@@ -380,6 +399,7 @@ fun MainGameScreen(
 private fun MainGameContent(
     save: KrappySave,
     session: KrappySessionState,
+    syncStatus: CloudSyncStatus,
     catalog: List<ShopItem>,
     viewModel: KrappyViewModel,
     soundManager: SoundManager,
@@ -421,6 +441,7 @@ private fun MainGameContent(
     var showOptionsDialog by remember { mutableStateOf(false) }
     var showPawnShopDialog by remember { mutableStateOf(false) }
     var showGraffitiDialog by remember { mutableStateOf(false) }
+    var showJunkCrewDialog by remember { mutableStateOf(false) }
     var isEditAptMode by remember { mutableStateOf(false) }
     var selectedFurnitureId by remember { mutableStateOf<String?>(null) }
     var isEventMinimized by remember { mutableStateOf(false) }
@@ -601,6 +622,7 @@ private fun MainGameContent(
             GameTab.HOLLYWOOD_STATION -> "Hollywood Police Station"
             GameTab.SKYSCRAPER -> "Skyscraper TV Hub"
             GameTab.ACHIEVEMENTS -> "Viewing Achievements & Badges"
+            GameTab.CLOUD_SYNC -> "Checking Cloud Save Status"
             GameTab.ADMIN -> "Admin Control Panel"
         }
     }
@@ -682,6 +704,7 @@ private fun MainGameContent(
             MainGameTopHud(
                 save = save,
                 session = session,
+                syncStatus = syncStatus,
                 onOpenArcadeDrawer = {
                     sfxManager.playMenuTransition(opening = true)
                     showArcadeDrawer = true
@@ -715,6 +738,10 @@ private fun MainGameContent(
                     sfxManager.playTabSwitch()
                     currentTab = GameTab.ACHIEVEMENTS
                 },
+                onOpenSyncStatus = {
+                    sfxManager.playTabSwitch()
+                    currentTab = GameTab.CLOUD_SYNC
+                },
                 onCycleWeather = {
                     sfxManager.playButtonClick()
                     viewModel.cycleWeatherManually()
@@ -722,6 +749,10 @@ private fun MainGameContent(
                 onCycleTimeOfDay = {
                     sfxManager.playButtonClick()
                     viewModel.cycleDayNightPhaseManually()
+                },
+                onOpenJunkCrew = {
+                    sfxManager.playMenuTransition(opening = true)
+                    showJunkCrewDialog = true
                 },
             )
 
@@ -1094,6 +1125,9 @@ private fun MainGameContent(
                             onNeighborChoice = { choice ->
                                 viewModel.resolveNeighborVisit(choice)
                             },
+                            onUrbanEncounterChoice = { choice ->
+                                viewModel.resolveUrbanEncounter(choice)
+                            },
                             onMinimize = { isEventMinimized = true },
                             onReopen = { isEventMinimized = false },
                             topClearance = doorwayTopClearance,
@@ -1200,6 +1234,18 @@ private fun MainGameContent(
                                     sfxManager.playSprayCanClack()
                                     sfxManager.playSprayHiss()
                                     sprayCanHaptics.triggerCanClackPulse()
+                                }
+                            },
+                            onPurchaseCrateIap = { tier ->
+                                if (viewModel.openSupplyCrate(tier, viaIap = true)) {
+                                    sfxManager.play(SoundEffect.SCAVENGE_JACKPOT)
+                                }
+                            },
+                            onPurchaseCrateCoins = { tier ->
+                                if (viewModel.openSupplyCrate(tier, viaIap = false)) {
+                                    sfxManager.play(SoundEffect.SCAVENGE_JACKPOT)
+                                } else {
+                                    sfxManager.playButtonError()
                                 }
                             },
                         )
@@ -1317,6 +1363,17 @@ private fun MainGameContent(
                                     showClipShareDialog = true
                                 }
                             },
+                            onTerrletWarzSpin = { wagerCoins, payoutCoins, isJackpot ->
+                                viewModel.recordTerrletWarzSpin(wagerCoins, payoutCoins, isJackpot)
+                            },
+                            onSandboxCashEarned = { coins, score, impacts ->
+                                viewModel.recordRagdollSandboxCash(coins, score, impacts)
+                                if (coins > 0L) sfxManager.play(SoundEffect.COIN_CATCH)
+                            },
+                            onOpenJunkCrew = {
+                                sfxManager.playMenuTransition(opening = true)
+                                showJunkCrewDialog = true
+                            },
                         )
                     }
 
@@ -1351,6 +1408,18 @@ private fun MainGameContent(
                                     sfxManager.playSprayCanClack()
                                     sfxManager.playSprayHiss()
                                     sprayCanHaptics.triggerCanClackPulse()
+                                }
+                            },
+                            onPurchaseCrateIap = { tier ->
+                                if (viewModel.openSupplyCrate(tier, viaIap = true)) {
+                                    sfxManager.play(SoundEffect.SCAVENGE_JACKPOT)
+                                }
+                            },
+                            onPurchaseCrateCoins = { tier ->
+                                if (viewModel.openSupplyCrate(tier, viaIap = false)) {
+                                    sfxManager.play(SoundEffect.SCAVENGE_JACKPOT)
+                                } else {
+                                    sfxManager.playButtonError()
                                 }
                             },
                         )
@@ -1430,6 +1499,18 @@ private fun MainGameContent(
                             onClaimBadge = { badgeId ->
                                 val coins = viewModel.claimAchievement(badgeId)
                                 if (coins > 0) soundManager.playCoinCatch()
+                            },
+                            onBack = { currentTab = GameTab.APARTMENT },
+                        )
+                    }
+
+                    GameTab.CLOUD_SYNC -> {
+                        SyncStatusScreen(
+                            save = save,
+                            syncStatus = syncStatus,
+                            onForceSync = {
+                                sfxManager.playButtonConfirm()
+                                viewModel.forceSyncNow()
                             },
                             onBack = { currentTab = GameTab.APARTMENT },
                         )
@@ -1646,21 +1727,109 @@ private fun MainGameContent(
                         }
                     } else null,
                 ) {
-                    LazyColumn(
+                    var drawerAreaCasino by remember { mutableStateOf(currentArcadeMode.isCasino) }
+                    val drawerModes = remember(drawerAreaCasino) {
+                        ArcadeGameMode.entries.filter { it.isCasino == drawerAreaCasino }
+                    }
+                    Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(ArcadeGameMode.entries.toTypedArray()) { mode ->
-                            ArcadeDrawerCard(
-                                mode = mode,
-                                onClick = {
-                                    sfxManager.playButtonConfirm()
-                                    sfxManager.playTabSwitch()
-                                    currentArcadeMode = mode
-                                    currentTab = GameTab.MINIGAME
-                                    showArcadeDrawer = false
-                                },
+                        // Tabs for Arcade Games & Casino Games inside the pullout drawer
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Surface(
+                                color = if (!drawerAreaCasino) StreetAmber else SteelPanel,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, if (!drawerAreaCasino) ChalkWhite else BorderPixel),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        sfxManager.playTabSwitch()
+                                        drawerAreaCasino = false
+                                    }
+                                    .testTag("drawer_tab_arcade_games"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SportsEsports,
+                                        contentDescription = "Arcade Games",
+                                        tint = if (!drawerAreaCasino) AsphaltBlack else StreetAmber,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "ARCADE",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = if (!drawerAreaCasino) AsphaltBlack else ChalkWhite,
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = if (drawerAreaCasino) NeonRed else SteelPanel,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, if (drawerAreaCasino) ChalkWhite else BorderPixel),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        sfxManager.playTabSwitch()
+                                        drawerAreaCasino = true
+                                    }
+                                    .testTag("drawer_tab_casino_games"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Casino,
+                                        contentDescription = "Casino Games",
+                                        tint = if (drawerAreaCasino) ChalkWhite else NeonRed,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "CASINO",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = ChalkWhite,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (drawerAreaCasino) {
+                            Text(
+                                text = "6TH ST CASINO AREA • VIRTUAL STREET BUCKS",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                color = StreetAmber,
                             )
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(drawerModes) { mode ->
+                                ArcadeDrawerCard(
+                                    mode = mode,
+                                    onClick = {
+                                        sfxManager.playButtonConfirm()
+                                        sfxManager.playTabSwitch()
+                                        currentArcadeMode = mode
+                                        currentTab = GameTab.MINIGAME
+                                        showArcadeDrawer = false
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1796,6 +1965,13 @@ private fun MainGameContent(
                 }
             }
 
+            session.lastCrateOutcome?.let { crateOutcome ->
+                CrateOpenRevealDialog(
+                    outcome = crateOutcome,
+                    onDismiss = { viewModel.dismissCrateOutcome() },
+                )
+            }
+
             // NOW PLAYING MEDIA PLAYBACK BAR (Visible when Scanner or LA Radio is active)
             AnimatedVisibility(
                 visible = session.scannerState.isPowerOn || session.boomboxPlaying,
@@ -1835,6 +2011,8 @@ private fun MainGameContent(
             currentUserId = currentUserId,
             currentUserEmail = currentUserEmail,
             save = save,
+            session = session,
+            syncStatus = syncStatus,
             catalog = catalog,
             settings = settings,
             discordPayload = discordPayload,
@@ -1851,6 +2029,7 @@ private fun MainGameContent(
             showOptionsDialog = showOptionsDialog,
             showPawnShopDialog = showPawnShopDialog,
             showGraffitiDialog = showGraffitiDialog,
+            showJunkCrewDialog = showJunkCrewDialog,
             hasNotificationPermission = hasNotificationPermission,
             viewModel = viewModel,
             sfxManager = sfxManager,
@@ -1907,6 +2086,40 @@ private fun MainGameContent(
                 sfxManager.playMenuTransition(opening = false)
                 showGraffitiDialog = false
             },
+            onDismissJunkCrew = {
+                sfxManager.playMenuTransition(opening = false)
+                showJunkCrewDialog = false
+            },
+            onOpenRagdollArenaFromCrew = {
+                sfxManager.playTabSwitch()
+                showJunkCrewDialog = false
+                currentArcadeMode = ArcadeGameMode.RAGDOLL_SANDBOX
+                currentTab = GameTab.MINIGAME
+            },
+        )
+
+        // Interactive Moral Survival Dilemma Notification Card (Freezes idle progress while active)
+        MoralDilemmaCardOverlay(
+            state = session.activeMoralDilemma,
+            onSelectChoice = { choiceId ->
+                val outcome = viewModel.resolveMoralDilemma(choiceId)
+                if (outcome != null) {
+                    when (outcome.soundCue) {
+                        "COIN_CATCH" -> sfxManager.play(SoundEffect.COIN_CATCH)
+                        "TRASH_CHIME" -> sfxManager.play(SoundEffect.TRASH_CHIME)
+                        else -> sfxManager.play(SoundEffect.BUTTON_CONFIRM)
+                    }
+                }
+            },
+            onDismissOrResume = {
+                sfxManager.play(SoundEffect.BUTTON_CONFIRM)
+                viewModel.dismissMoralDilemma()
+            },
+        )
+
+        // Gritty CRT Retro Scanline & Phosphor Visual Overlay (Draped over the entire screen)
+        RetroScanlineOverlay(
+            enabled = settings.crtScanlinesEnabled,
         )
     }
 }
@@ -1934,15 +2147,23 @@ private fun MediaAndScannerEffects(
 ) {
     val scope = rememberCoroutineScope()
 
-    // Lifecycle & Background Audio Sync
-    DisposableEffect(lifecycleOwner, soundManager) {
+    // Lifecycle, Background Audio & Guaranteed Save Flush Sync
+    DisposableEffect(lifecycleOwner, soundManager, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
+                Lifecycle.Event.ON_START -> {
                     soundManager.setAppPaused(false)
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    soundManager.setAppPaused(false)
+                    viewModel.requestSyncIfDirty()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.flushToCloud()
                 }
                 Lifecycle.Event.ON_STOP -> {
                     soundManager.setAppPaused(true)
+                    viewModel.flushToCloud()
                 }
                 else -> Unit
             }
@@ -1997,7 +2218,9 @@ private fun MediaAndScannerEffects(
                 ArcadeGameMode.HOT_DOG -> GameplaySoundEnvironment.METRO_PLATFORM
                 ArcadeGameMode.SCRAP -> GameplaySoundEnvironment.TRASH_SORT_DEPOT
                 ArcadeGameMode.FREESTYLE -> GameplaySoundEnvironment.FREESTYLE_STAGE
-                ArcadeGameMode.DICE -> GameplaySoundEnvironment.BACK_ALLEY_DICE
+                ArcadeGameMode.DICE,
+                ArcadeGameMode.TERRLET_WARZ,
+                ArcadeGameMode.RAGDOLL_SANDBOX -> GameplaySoundEnvironment.BACK_ALLEY_DICE
                 ArcadeGameMode.SCAVENGER -> GameplaySoundEnvironment.SCAVENGER_YARD
                 ArcadeGameMode.HUSTLE -> GameplaySoundEnvironment.STREET_HUSTLE
             }
@@ -2459,6 +2682,8 @@ private fun MainGameDialogsOverlay(
     currentUserId: String,
     currentUserEmail: String,
     save: KrappySave,
+    session: KrappySessionState,
+    syncStatus: CloudSyncStatus,
     catalog: List<ShopItem>,
     settings: GameSettings,
     discordPayload: com.example.social.DiscordPresencePayload,
@@ -2475,6 +2700,7 @@ private fun MainGameDialogsOverlay(
     showOptionsDialog: Boolean,
     showPawnShopDialog: Boolean,
     showGraffitiDialog: Boolean,
+    showJunkCrewDialog: Boolean,
     hasNotificationPermission: Boolean,
     viewModel: KrappyViewModel,
     sfxManager: SoundEffectManager,
@@ -2491,6 +2717,8 @@ private fun MainGameDialogsOverlay(
     onOpenDiscordFromOptions: () -> Unit,
     onDismissPawnShop: () -> Unit,
     onDismissGraffiti: () -> Unit,
+    onDismissJunkCrew: () -> Unit,
+    onOpenRagdollArenaFromCrew: () -> Unit,
 ) {
     if (showClipShareDialog) {
         GameplayClipShareDialog(
@@ -2556,6 +2784,9 @@ private fun MainGameDialogsOverlay(
             onOpenAdminPanel = { onNavigateFromOptions(GameTab.ADMIN) },
             onOpenDiscordPresence = onOpenDiscordFromOptions,
             onOpenAchievements = { onNavigateFromOptions(GameTab.ACHIEVEMENTS) },
+            syncStatus = syncStatus,
+            onOpenSyncStatus = { onNavigateFromOptions(GameTab.CLOUD_SYNC) },
+            onTriggerMoralDilemma = { viewModel.triggerMoralDilemmaManually() },
         )
     }
 
@@ -2615,12 +2846,51 @@ private fun MainGameDialogsOverlay(
             },
         )
     }
+
+    if (showJunkCrewDialog) {
+        JunkCrewOverlayDialog(
+            save = save,
+            recentFinds = session.recentJunkFinds,
+            onCollectStash = {
+                val earned = viewModel.collectIdleJunkCash()
+                if (earned > 0L) {
+                    sfxManager.play(SoundEffect.COIN_CATCH)
+                } else {
+                    sfxManager.playButtonClick()
+                }
+            },
+            onHireBum = {
+                if (viewModel.hireUrbanBum()) {
+                    sfxManager.play(SoundEffect.SHOP_BUY)
+                } else {
+                    sfxManager.playButtonError()
+                }
+            },
+            onAdoptRaccoon = {
+                if (viewModel.adoptStrayRaccoon()) {
+                    sfxManager.play(SoundEffect.SHOP_BUY)
+                } else {
+                    sfxManager.playButtonError()
+                }
+            },
+            onUpgradeCart = {
+                if (viewModel.upgradeJunkCart()) {
+                    sfxManager.play(SoundEffect.REPAIR_FIX)
+                } else {
+                    sfxManager.playButtonError()
+                }
+            },
+            onOpenRagdollArena = onOpenRagdollArenaFromCrew,
+            onDismiss = onDismissJunkCrew,
+        )
+    }
 }
 
 @Composable
 private fun MainGameTopHud(
     save: KrappySave,
     session: KrappySessionState,
+    syncStatus: CloudSyncStatus,
     onOpenArcadeDrawer: () -> Unit,
     onToggleEditApt: () -> Unit,
     isEditAptMode: Boolean,
@@ -2629,8 +2899,10 @@ private fun MainGameTopHud(
     discordConnected: Boolean,
     onOpenOptions: () -> Unit,
     onOpenAchievements: () -> Unit,
+    onOpenSyncStatus: () -> Unit,
     onCycleWeather: () -> Unit,
     onCycleTimeOfDay: () -> Unit,
+    onOpenJunkCrew: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val allItemsLocked = save.ownedFurnitureIds.isNotEmpty() &&
@@ -2857,6 +3129,85 @@ private fun MainGameTopHud(
                             text = if (readyCount > 0) "$unlockedCount/$totalBadges!" else "$unlockedCount/$totalBadges",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                             color = if (readyCount > 0) BodegaGreen else ChalkWhite,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                val syncTint = when (syncStatus.phase) {
+                    SyncPhase.SYNCED -> BodegaGreen
+                    SyncPhase.ERROR -> NeonRed
+                    SyncPhase.QUEUED_LOCAL -> StreetAmber
+                    else -> RainCyan
+                }
+                val syncPillIcon = when (syncStatus.phase) {
+                    SyncPhase.SYNCED -> Icons.Default.CloudDone
+                    SyncPhase.ERROR -> Icons.Default.CloudOff
+                    else -> Icons.Default.CloudSync
+                }
+                val syncShortText = when (syncStatus.phase) {
+                    SyncPhase.SYNCED -> "SYNC"
+                    SyncPhase.SYNCING -> "..."
+                    SyncPhase.QUEUED_LOCAL -> "QUEUE"
+                    SyncPhase.ERROR -> "ERR"
+                    SyncPhase.INITIALIZING -> "INIT"
+                }
+                Surface(
+                    color = syncTint.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(3.dp),
+                    border = BorderStroke(1.dp, syncTint),
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 28.dp)
+                        .clickable(onClick = onOpenSyncStatus)
+                        .testTag("btn_top_sync_status"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = syncPillIcon,
+                            contentDescription = "Cloud Sync Status",
+                            tint = syncTint,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = syncShortText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                            color = syncTint,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                // Passive Idle Junk Crew Pill (Urban Bums + Stray Raccoons)
+                val crewHasCash = save.pendingJunkCash > 0L
+                Surface(
+                    color = if (crewHasCash) BodegaGreen.copy(alpha = 0.2f) else ConcreteSurface,
+                    shape = RoundedCornerShape(3.dp),
+                    border = BorderStroke(1.dp, if (crewHasCash) BodegaGreen else StreetAmber),
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 28.dp)
+                        .clickable(onClick = onOpenJunkCrew)
+                        .testTag("btn_top_junk_crew"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = "Idle Junk Crew",
+                            tint = if (crewHasCash) BodegaGreen else StreetAmber,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = if (crewHasCash) "+$${save.pendingJunkCash}" else "CREW",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold),
+                            color = if (crewHasCash) BodegaGreen else ChalkWhite,
                             maxLines = 1,
                         )
                     }
@@ -3411,6 +3762,8 @@ private fun ArcadeDrawerCard(
                         ArcadeGameMode.HOT_DOG -> "Catch hot dogs & pair fresh buns"
                         ArcadeGameMode.SCRAP -> "Dual-bin recycle & trash sorting"
                         ArcadeGameMode.FREESTYLE -> "Catch fire bars on mic stand"
+                        ArcadeGameMode.RAGDOLL_SANDBOX -> "Tap, drag, or shake for 3D physics chaos & cash"
+                        ArcadeGameMode.TERRLET_WARZ -> "Classic 🚽🪠🧻💩🔧 slot machine • 💩💩💩 Jackpot"
                         ArcadeGameMode.DICE -> "San Julian back-alley dice toss"
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),

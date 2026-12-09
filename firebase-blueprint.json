@@ -194,6 +194,30 @@
           "type": "integer",
           "description": "Number of location minigame plays used today."
         },
+        "bumCollectorsCount": {
+          "type": "integer",
+          "description": "Number of hired urban bums collecting street junk over time."
+        },
+        "raccoonCollectorsCount": {
+          "type": "integer",
+          "description": "Number of adopted stray raccoons scavenging trash over time."
+        },
+        "junkCartUpgradeLevel": {
+          "type": "integer",
+          "description": "Junk cart haul & value upgrade tier (1 to 5)."
+        },
+        "pendingJunkCash": {
+          "type": "integer",
+          "description": "Uncollected passive Street Bucks accumulated in the junk stash."
+        },
+        "pendingJunkCount": {
+          "type": "integer",
+          "description": "Uncollected junk items gathered by urban bums and stray raccoons."
+        },
+        "lastJunkCollectEpochMs": {
+          "type": "integer",
+          "description": "Epoch timestamp in milliseconds of the last idle junk payout collection."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

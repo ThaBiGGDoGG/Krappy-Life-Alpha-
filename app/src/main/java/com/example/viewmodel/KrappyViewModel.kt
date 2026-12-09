@@ -4,7 +4,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.LaRadioStation
+import com.example.data.CloudSaveOutcome
+import com.example.data.CloudSaveSnapshot
 import com.example.data.KrappyRepository
+import com.example.data.LocalSaveBackupStore
 import com.example.model.InventorySlot
 import com.example.model.ItemCategory
 import com.example.model.KrappySave
@@ -15,6 +18,9 @@ import com.example.model.WeatherType
 import com.example.simulation.AchievementEngine
 import com.example.simulation.BillboardData
 import com.example.simulation.BillboardsEngine
+import com.example.simulation.CrateEngine
+import com.example.simulation.CrateOpenOutcome
+import com.example.simulation.CrateTier
 import com.example.simulation.DailyMissionEngine
 import com.example.simulation.DayNightCycleEngine
 import com.example.simulation.DealRewardPayload
@@ -24,6 +30,7 @@ import com.example.simulation.DoorDashEngine
 import com.example.simulation.DoorDashOutcome
 import com.example.simulation.DoorDashVisitState
 import com.example.simulation.FireEscapeStage
+import com.example.simulation.IdleJunkCollectorEngine
 import com.example.simulation.InventoryContainer
 import com.example.simulation.InventoryEngine
 import com.example.simulation.KarmaEngine
@@ -31,6 +38,13 @@ import com.example.simulation.NeighborChoice
 import com.example.simulation.NeighborOutcome
 import com.example.simulation.NeighborVisitEngine
 import com.example.simulation.NeighborVisitState
+import com.example.simulation.MoralDilemmaEngine
+import com.example.simulation.MoralDilemmaOutcome
+import com.example.simulation.MoralDilemmaState
+import com.example.simulation.UrbanEncounterChoice
+import com.example.simulation.UrbanEncounterEngine
+import com.example.simulation.UrbanEncounterOutcome
+import com.example.simulation.UrbanEncounterState
 import com.example.simulation.PoliceChoice
 import com.example.simulation.PoliceEvasionMode
 import com.example.simulation.PoliceEvasionState
@@ -49,17 +63,63 @@ import com.example.simulation.SurvivalEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.random.Random
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+enum class SyncPhase(val label: String) {
+    INITIALIZING("CONNECTING"),
+    SYNCED("SYNCED"),
+    SYNCING("SYNCING"),
+    QUEUED_LOCAL("LOCAL QUEUE"),
+    ERROR("SYNC ERROR"),
+}
+
+data class SyncEventEntry(
+    val timestampEpochMs: Long,
+    val message: String,
+    val isError: Boolean = false,
+)
+
+data class CloudSyncStatus(
+    val phase: SyncPhase = SyncPhase.INITIALIZING,
+    val isCloudConnected: Boolean = false,
+    val isRealtimeListenerActive: Boolean = false,
+    val hasPendingLocalChanges: Boolean = false,
+    val hasUnconfirmedServerWrites: Boolean = false,
+    val lastSyncedEpochMs: Long? = null,
+    val lastAttemptEpochMs: Long? = null,
+    val lastLocalBackupEpochMs: Long? = null,
+    val localDayCount: Long = 0L,
+    val cloudDayCount: Long = 0L,
+    val localCoins: Long = 0L,
+    val cloudCoins: Long = 0L,
+    val localKarma: Long = 0L,
+    val cloudKarma: Long = 0L,
+    val lastLocalTickEpochMs: Long = 0L,
+    val lastCloudTickEpochMs: Long = 0L,
+    val totalSyncsThisSession: Int = 0,
+    val retryCount: Int = 0,
+    val lastErrorMessage: String? = null,
+    val databaseId: String = "",
+    val userId: String = "",
+    val userEmail: String = "",
+    val rollbackGuardTriggered: Boolean = false,
+    val recentEvents: List<SyncEventEntry> = emptyList(),
+)
 
 data class KrappySessionState(
     val isSleeping: Boolean = false,
@@ -78,6 +138,8 @@ data class KrappySessionState(
     val policeDepartedMessageUntilMs: Long = 0L,
     val doorDashVisit: DoorDashVisitState? = null,
     val neighborVisit: NeighborVisitState? = null,
+    val urbanEncounter: UrbanEncounterState? = null,
+    val activeMoralDilemma: MoralDilemmaState? = null,
     val doorKnockSeq: Long = 0L,
     val doorOpenSeq: Long = 0L,
     val doorShutSeq: Long = 0L,
@@ -113,12 +175,17 @@ data class KrappySessionState(
     val lastTagStrokeAtMs: Long = 0L,
     val vandalismAlertSeq: Long = 0L,
     val territoryLossAlertSeq: Long = 0L,
+    val lastCrateOutcome: CrateOpenOutcome? = null,
+    val recentJunkFinds: List<String> = emptyList(),
+    val lastJunkFoundAtMs: Long = 0L,
 )
 
 class KrappyViewModel(
     private val repository: KrappyRepository,
     private val currentUserId: String,
     val catalog: List<ShopItem>,
+    private val backupStore: LocalSaveBackupStore? = null,
+    val userEmail: String = "",
 ) : ViewModel() {
 
     private val _localSave = MutableStateFlow<KrappySave?>(null)
@@ -129,55 +196,52 @@ class KrappyViewModel(
 
     private val _initError = MutableStateFlow<String?>(null)
 
+    private val cachedSyncMeta = backupStore?.loadSyncMetadata(currentUserId)
+    private val _syncStatus = MutableStateFlow(
+        CloudSyncStatus(
+            phase = if (cachedSyncMeta?.pendingCloudSync == true) SyncPhase.QUEUED_LOCAL else SyncPhase.INITIALIZING,
+            hasPendingLocalChanges = cachedSyncMeta?.pendingCloudSync ?: false,
+            lastSyncedEpochMs = cachedSyncMeta?.lastSyncedEpochMs,
+            cloudDayCount = cachedSyncMeta?.lastCloudDayCount ?: 0L,
+            lastErrorMessage = cachedSyncMeta?.lastSyncError,
+            databaseId = repository.databaseId,
+            userId = currentUserId,
+            userEmail = userEmail,
+        )
+    )
+    val syncStatus: StateFlow<CloudSyncStatus> = _syncStatus.asStateFlow()
+
     val saveStreamState: StateFlow<UiState<KrappySave>> = combine(
-        repository.observeSave(currentUserId),
+        _localSave,
         _initError,
-    ) { remote, initErr ->
+    ) { local, initErr ->
         when {
-            remote != null -> {
-                _initError.value = null
-                val existingLocal = _localSave.value
-                val hydrated = if (existingLocal == null) {
-                    applyOfflineElapsed(remote)
-                } else {
-                    existingLocal
-                }
-                if (existingLocal == null) {
-                    _session.update { sess ->
-                        val owned = PoliceScannerEngine.isOwned(hydrated) || hydrated.proScannerUnlocked
-                        val manualOff = hydrated.scannerManualPowerOff
-                        sess.copy(
-                            scannerState = sess.scannerState.copy(
-                                isOwned = owned,
-                                isPowerOn = if (hydrated.proScannerUnlocked) !manualOff else (owned && !manualOff),
-                                manualPowerOff = manualOff,
-                                battery = if (hydrated.proScannerUnlocked) 100.0 else sess.scannerState.battery,
-                            ),
-                        )
-                    }
-                }
-                _localSave.value = hydrated
-                UiState.Success(hydrated)
-            }
+            local != null -> UiState.Success(local)
             initErr != null -> UiState.Error(initErr)
             else -> UiState.Loading
         }
-    }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing KrappySave", rootError)
-            emit(UiState.Error(rootError.message ?: "Failed to load Krappy save"))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading,
-        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+    )
 
+    private val syncMutex = Mutex()
+    private val syncSignal = MutableSharedFlow<Unit>(
+        replay = 0,
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    @Volatile
+    private var hasDirtyLocalChanges = cachedSyncMeta?.pendingCloudSync ?: false
+    @Volatile
+    private var sessionScannerSeeded = false
+    @Volatile
+    private var hasObservedRemoteSnapshot = false
+
+    private var cloudObserveJob: Job? = null
+    private var syncWorkerJob: Job? = null
+    private var retrySyncJob: Job? = null
     private var simJob: Job? = null
     private var ticksSinceSync = 0
     private var weatherCycleIndex = 0
@@ -188,6 +252,10 @@ class KrappyViewModel(
     private var doorDashCounter = 0L
     private var neighborCountdownSec = 44
     private var neighborCounter = 0L
+    private var urbanEncounterCountdownSec = 50
+    private var urbanEncounterCounter = 0L
+    private var moralDilemmaCountdownSec = 65
+    private var moralDilemmaCounter = 0L
     private var simTickCount = 0L
     private var recentDisturbanceBurst = 0
     private var lifeThoughtCountdownSec = 12
@@ -196,19 +264,271 @@ class KrappyViewModel(
     private var lastPoseRelaxAtMs = 0L
     private var autoFridgeWalkCooldownSec = 10
     private var explicitFridgeWalkPending = false
+    private var idleJunkProgressCarry = 0.0
 
     init {
+        hydrateFromLocalBackupIfAvailable()
+        startSyncWorker()
+        observeCloudSave()
         retryCloudInit()
         startSimulationLoop()
+    }
+
+    private fun hydrateFromLocalBackupIfAvailable() {
+        val localBackup = backupStore?.loadBackup(currentUserId) ?: return
+        val hydrated = applyOfflineElapsed(localBackup.save)
+        hasDirtyLocalChanges = true
+        applyHydratedSaveToSessionAndState(hydrated)
+        _syncStatus.update {
+            it.copy(
+                lastLocalBackupEpochMs = localBackup.savedAtEpochMs,
+                localDayCount = hydrated.dayCount,
+                localCoins = hydrated.coins,
+                localKarma = hydrated.karma,
+                lastLocalTickEpochMs = hydrated.lastTickEpochMs,
+                hasPendingLocalChanges = true,
+                recentEvents = prependSyncEvent(
+                    it.recentEvents,
+                    SyncEventEntry(
+                        timestampEpochMs = System.currentTimeMillis(),
+                        message = "Loaded local checkpoint (Day ${hydrated.dayCount}); verifying with cloud...",
+                    ),
+                ),
+            )
+        }
+        syncSignal.tryEmit(Unit)
+    }
+
+    private fun applyHydratedSaveToSessionAndState(hydrated: KrappySave) {
+        _initError.value = null
+        val matchedWeatherIdx = WEATHER_ROTATION.indexOf(WeatherType.fromRaw(hydrated.weather))
+        if (matchedWeatherIdx >= 0) {
+            weatherCycleIndex = matchedWeatherIdx
+        }
+        if (!sessionScannerSeeded) {
+            sessionScannerSeeded = true
+            _session.update { sess ->
+                val owned = PoliceScannerEngine.isOwned(hydrated) || hydrated.proScannerUnlocked
+                val manualOff = hydrated.scannerManualPowerOff
+                sess.copy(
+                    scannerState = sess.scannerState.copy(
+                        isOwned = owned,
+                        isPowerOn = if (hydrated.proScannerUnlocked) !manualOff else (owned && !manualOff),
+                        manualPowerOff = manualOff,
+                        battery = if (hydrated.proScannerUnlocked) 100.0 else sess.scannerState.battery,
+                    ),
+                )
+            }
+        }
+        _localSave.value = hydrated
+    }
+
+    private fun observeCloudSave() {
+        cloudObserveJob?.cancel()
+        cloudObserveJob = viewModelScope.launch {
+            var backoffMs = 2000L
+            while (true) {
+                try {
+                    repository.observeSaveWithMetadata(currentUserId).collect { snapshot ->
+                        backoffMs = 2000L
+                        handleCloudSnapshot(snapshot)
+                    }
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    val firestoreError = generateSequence<Throwable>(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    val rootError = firestoreError ?: error
+                    val msg = rootError.localizedMessage ?: "Failed to observe Cloud Firestore"
+                    Log.w(TAG, "Cloud snapshot listener interrupted", rootError)
+                    if (_localSave.value == null) {
+                        _initError.value = msg
+                    }
+                    _syncStatus.update {
+                        it.copy(
+                            phase = SyncPhase.ERROR,
+                            isCloudConnected = false,
+                            isRealtimeListenerActive = false,
+                            lastErrorMessage = msg,
+                            recentEvents = prependSyncEvent(
+                                it.recentEvents,
+                                SyncEventEntry(System.currentTimeMillis(), "Listener error: $msg", isError = true),
+                            ),
+                        )
+                    }
+                    delay(backoffMs)
+                    backoffMs = (backoffMs * 2L).coerceAtMost(20_000L)
+                }
+            }
+        }
+    }
+
+    private fun handleCloudSnapshot(snapshot: CloudSaveSnapshot) {
+        val now = snapshot.observedAtEpochMs
+        val remote = snapshot.save
+        val currentLocal = _localSave.value
+
+        if (remote == null) {
+            _syncStatus.update {
+                it.copy(
+                    isRealtimeListenerActive = true,
+                    isCloudConnected = !snapshot.isFromCache,
+                    hasUnconfirmedServerWrites = snapshot.hasPendingWrites,
+                )
+            }
+            if (currentLocal != null) {
+                // Local checkpoint exists while cloud doc is missing — push local immediately.
+                hasDirtyLocalChanges = true
+                syncSignal.tryEmit(Unit)
+            }
+            return
+        }
+
+        val initialRemoteObservation = !hasObservedRemoteSnapshot
+        hasObservedRemoteSnapshot = true
+        _initError.value = null
+
+        var adoptedSave = currentLocal
+        var triggeredRollbackGuard = false
+        var guardEventMsg: String? = null
+
+        if (currentLocal == null) {
+            val hydrated = applyOfflineElapsed(remote)
+            applyHydratedSaveToSessionAndState(hydrated)
+            backupStore?.saveBackup(currentUserId, hydrated, pendingSync = false, commitImmediately = false)
+            adoptedSave = hydrated
+            guardEventMsg = if (snapshot.isFromCache) {
+                "Loaded Day ${hydrated.dayCount} from offline Firestore cache"
+            } else {
+                "Synced Day ${hydrated.dayCount} from Cloud Firestore"
+            }
+        } else if (initialRemoteObservation) {
+            val localAhead = isProgressStrictlyAhead(currentLocal, remote)
+            val remoteAhead = isProgressStrictlyAhead(remote, currentLocal)
+            if (localAhead && !remoteAhead) {
+                // Keep newer local save (e.g. Day 106 vs stale cloud Day 104) and push to cloud immediately.
+                triggeredRollbackGuard = true
+                hasDirtyLocalChanges = true
+                backupStore?.saveBackup(currentUserId, currentLocal, pendingSync = true, commitImmediately = true)
+                syncSignal.tryEmit(Unit)
+                guardEventMsg =
+                    "Rollback prevented: kept local Day ${currentLocal.dayCount} over cloud Day ${remote.dayCount}; syncing up"
+            } else if (remoteAhead && !hasDirtyLocalChanges) {
+                val hydrated = applyOfflineElapsed(remote)
+                applyHydratedSaveToSessionAndState(hydrated)
+                backupStore?.saveBackup(currentUserId, hydrated, pendingSync = false, commitImmediately = false)
+                adoptedSave = hydrated
+                guardEventMsg = "Updated to newer cloud save (Day ${hydrated.dayCount})"
+            }
+        } else {
+            // Live session update: accept remote only if another session pushed strictly newer day progress.
+            val remoteSignificantlyAhead = remote.dayCount > currentLocal.dayCount ||
+                (remote.dayCount == currentLocal.dayCount &&
+                    !hasDirtyLocalChanges &&
+                    remote.lastTickEpochMs > currentLocal.lastTickEpochMs + 30_000L &&
+                    remote.totalEarned >= currentLocal.totalEarned)
+            if (remoteSignificantlyAhead) {
+                val hydrated = applyOfflineElapsed(remote)
+                applyHydratedSaveToSessionAndState(hydrated)
+                adoptedSave = hydrated
+                guardEventMsg = "Applied newer cloud snapshot (Day ${hydrated.dayCount})"
+            } else if (currentLocal.dayCount > remote.dayCount && !snapshot.isFromCache && !snapshot.hasPendingWrites) {
+                triggeredRollbackGuard = true
+                hasDirtyLocalChanges = true
+                syncSignal.tryEmit(Unit)
+            }
+        }
+
+        val serverConfirmedClean = !snapshot.isFromCache &&
+            !snapshot.hasPendingWrites &&
+            !hasDirtyLocalChanges &&
+            !triggeredRollbackGuard &&
+            remote.dayCount >= (adoptedSave?.dayCount ?: 0L)
+
+        if (serverConfirmedClean) {
+            backupStore?.markCloudSynced(
+                userId = currentUserId,
+                syncedEpochMs = now,
+                cloudDayCount = remote.dayCount,
+                commitImmediately = false,
+            )
+        }
+
+        _syncStatus.update { status ->
+            val nextEvents = if (guardEventMsg != null) {
+                prependSyncEvent(status.recentEvents, SyncEventEntry(now, guardEventMsg))
+            } else {
+                status.recentEvents
+            }
+            val effectiveSyncedMs = if (serverConfirmedClean) now else status.lastSyncedEpochMs
+            val nextPhase = when {
+                triggeredRollbackGuard || hasDirtyLocalChanges || snapshot.hasPendingWrites -> {
+                    if (status.phase == SyncPhase.SYNCING) SyncPhase.SYNCING else SyncPhase.QUEUED_LOCAL
+                }
+                serverConfirmedClean -> SyncPhase.SYNCED
+                status.phase == SyncPhase.INITIALIZING -> SyncPhase.SYNCED
+                else -> status.phase
+            }
+            status.copy(
+                phase = nextPhase,
+                isRealtimeListenerActive = true,
+                isCloudConnected = !snapshot.isFromCache,
+                hasPendingLocalChanges = hasDirtyLocalChanges || triggeredRollbackGuard,
+                hasUnconfirmedServerWrites = snapshot.hasPendingWrites,
+                lastSyncedEpochMs = effectiveSyncedMs,
+                localDayCount = adoptedSave?.dayCount ?: status.localDayCount,
+                cloudDayCount = remote.dayCount,
+                localCoins = adoptedSave?.coins ?: status.localCoins,
+                cloudCoins = remote.coins,
+                localKarma = adoptedSave?.karma ?: status.localKarma,
+                cloudKarma = remote.karma,
+                lastLocalTickEpochMs = adoptedSave?.lastTickEpochMs ?: status.lastLocalTickEpochMs,
+                lastCloudTickEpochMs = remote.lastTickEpochMs,
+                lastErrorMessage = if (serverConfirmedClean) null else status.lastErrorMessage,
+                rollbackGuardTriggered = status.rollbackGuardTriggered || triggeredRollbackGuard,
+                recentEvents = nextEvents,
+            )
+        }
+    }
+
+    private fun isProgressStrictlyAhead(candidate: KrappySave, baseline: KrappySave): Boolean {
+        if (candidate.dayCount != baseline.dayCount) {
+            return candidate.dayCount > baseline.dayCount
+        }
+        if (candidate.totalEarned != baseline.totalEarned) {
+            return candidate.totalEarned > baseline.totalEarned
+        }
+        if (candidate.highScore != baseline.highScore) {
+            return candidate.highScore > baseline.highScore
+        }
+        return candidate.lastTickEpochMs > baseline.lastTickEpochMs + 2_000L
     }
 
     fun retryCloudInit() {
         _initError.value = null
         viewModelScope.launch {
             val initResult = repository.ensureInitialSave(currentUserId)
-            initResult.onFailure { e ->
+            initResult.onSuccess {
+                if (_localSave.value != null && hasDirtyLocalChanges) {
+                    syncSignal.tryEmit(Unit)
+                }
+            }.onFailure { e ->
                 val msg = e.localizedMessage ?: "Failed to initialize cloud save"
-                _initError.value = msg
+                if (_localSave.value == null) {
+                    _initError.value = msg
+                }
+                _syncStatus.update {
+                    it.copy(
+                        phase = SyncPhase.ERROR,
+                        lastErrorMessage = msg,
+                        recentEvents = prependSyncEvent(
+                            it.recentEvents,
+                            SyncEventEntry(System.currentTimeMillis(), "Cloud init failed: $msg", isError = true),
+                        ),
+                    )
+                }
                 _session.update { it.copy(statusBanner = "Cloud sync error: $msg") }
             }
         }
@@ -258,13 +578,30 @@ class KrappyViewModel(
         )
         if (normalized.lastTickEpochMs <= 0L) return normalized.copy(lastTickEpochMs = now)
         val elapsedSec = ((now - normalized.lastTickEpochMs) / 1000.0).coerceIn(0.0, 600.0)
-        return SurvivalEngine.tickSurvival(
+        val tickedSurvival = SurvivalEngine.tickSurvival(
             save = normalized,
             dtSeconds = elapsedSec,
             isSleeping = false,
             isSittingOnChair = false,
             nowEpochMs = now,
         )
+        val offlineJunkSec = ((now - normalized.lastTickEpochMs) / 1000.0).coerceIn(0.0, 3600.0)
+        val junkTick = IdleJunkCollectorEngine.tickIdleCollectors(
+            save = tickedSurvival,
+            elapsedSec = offlineJunkSec,
+            progressCarry = 0.0,
+            nowEpochMs = now,
+        )
+        if (junkTick.finds.isNotEmpty()) {
+            _session.update { s ->
+                val newLines = junkTick.finds.map { it.formatLine() }
+                s.copy(
+                    recentJunkFinds = (newLines + s.recentJunkFinds).take(10),
+                    lastJunkFoundAtMs = now,
+                )
+            }
+        }
+        return junkTick.updatedSave
     }
 
     private fun startSimulationLoop() {
@@ -278,6 +615,12 @@ class KrappyViewModel(
                 val dtLoopSec = ((now - lastLoopEpochMs) / 1000L).toInt().coerceIn(1, 30)
                 lastLoopEpochMs = now
                 val sess = _session.value
+
+                // Interactive Moral Survival Dilemma pauses idle progress until the dilemma is resolved!
+                if (sess.activeMoralDilemma != null && !sess.activeMoralDilemma.isResolved) {
+                    lastLoopEpochMs = now
+                    continue
+                }
 
                 // Advance weather every 120 seconds (2 min per phase -> 10 min per full 5-phase day)
                 var nextWeather = current.weather
@@ -317,6 +660,22 @@ class KrappyViewModel(
                     nowEpochMs = now,
                     catalog = catalog,
                 )
+
+                // Passive urban bum & stray raccoon idle junk collection tick
+                val junkTickOutcome = IdleJunkCollectorEngine.tickIdleCollectors(
+                    save = ticked,
+                    elapsedSec = dtLoopSec.toDouble(),
+                    progressCarry = idleJunkProgressCarry,
+                    nowEpochMs = now,
+                )
+                idleJunkProgressCarry = junkTickOutcome.nextProgressCarry
+                ticked = junkTickOutcome.updatedSave
+                val nextRecentJunkFinds = if (junkTickOutcome.finds.isNotEmpty()) {
+                    (junkTickOutcome.finds.map { it.formatLine() } + sess.recentJunkFinds).take(10)
+                } else {
+                    sess.recentJunkFinds
+                }
+                val nextJunkFoundAtMs = if (junkTickOutcome.finds.isNotEmpty()) now else sess.lastJunkFoundAtMs
 
                 // Track time-based daily missions
                 if (sess.isSleeping) {
@@ -417,6 +776,8 @@ class KrappyViewModel(
                 var nextVisit = sess.policeVisit
                 var nextDash = sess.doorDashVisit
                 var nextNeighbor = sess.neighborVisit
+                var nextEncounter = sess.urbanEncounter
+                var nextMoralDilemma = sess.activeMoralDilemma
                 var nextKnockSeq = sess.doorKnockSeq
                 var nextOpenSeq = sess.doorOpenSeq
                 var nextShutSeq = sess.doorShutSeq
@@ -560,59 +921,110 @@ class KrappyViewModel(
                     } else {
                         nextNeighbor = nextNeighbor.copy(secondsRemaining = rem)
                     }
-                } else if (!SurvivalEngine.isKnockedOut(ticked) && !stillSleeping) {
-                    policeVisitCountdownSec -= dtLoopSec
-                    doorDashCountdownSec -= dtLoopSec
-                    neighborCountdownSec -= dtLoopSec
-                    if (doorDashCountdownSec <= 0) {
-                        doorDashCounter += 1L
-                        nextDash = DoorDashEngine.createDelivery(
-                            deliveryId = doorDashCounter,
-                            didKrappyOrder = false,
-                        )
-                        nextManualDoorOpen = false
-                        nextKnockSeq += 1L
-                        nextKnockUntil = now + 2400L
-                        bannerMsg = "DOOR SMASH: ${nextDash.dasherName} WITH ${nextDash.food.name.uppercase()}!"
-                        speechMsg = "WHO'S KNOCKIN'? MIGHT BE DOOR SMASH!"
-                        speechExp = now + 7000L
-                        doorDashCountdownSec = 78
-                        if (policeVisitCountdownSec < 18) policeVisitCountdownSec = 18
-                        if (neighborCountdownSec < 18) neighborCountdownSec = 18
-                    } else if (neighborCountdownSec <= 0) {
-                        neighborCounter += 1L
-                        nextNeighbor = NeighborVisitEngine.createVisit(neighborCounter)
-                        nextManualDoorOpen = false
-                        nextKnockSeq += 1L
-                        nextKnockUntil = now + 2400L
-                        bannerMsg = "KNOCK KNOCK: ${nextNeighbor.profile.name} AT THE DOOR!"
-                        speechMsg = "SOMEBODY FROM 6TH ST AT THE DOOR..."
-                        speechExp = now + 7000L
-                        neighborCountdownSec = 68
-                        if (policeVisitCountdownSec < 18) policeVisitCountdownSec = 18
-                        if (doorDashCountdownSec < 18) doorDashCountdownSec = 18
-                    } else if (policeVisitCountdownSec <= 0) {
-                        policeVisitCounter += 1L
-                        val swatChancePct = if (ticked.karma < 0L || recentDisturbanceBurst > 0) 45 else 28
-                        val isSwat = ((now + simTickCount * 17L) % 100L) < swatChancePct
-                        nextVisit = if (isSwat) {
-                            PoliceInspectionEngine.createSwatRaid(ticked, policeVisitCounter)
+                } else {
+                    if (nextEncounter != null) {
+                        val rem = nextEncounter.secondsRemaining - dtLoopSec
+                        if (rem <= 0) {
+                            if (!nextEncounter.resolved) {
+                                val outcome = UrbanEncounterEngine.resolveTimeout(ticked)
+                                speechMsg = outcome.krappyReply
+                                speechExp = now + 7000L
+                                bannerMsg = outcome.statusBanner
+                                nextEncounter = nextEncounter.copy(
+                                    secondsRemaining = 3,
+                                    resolved = true,
+                                )
+                            } else {
+                                nextEncounter = null
+                                urbanEncounterCountdownSec = 75
+                            }
                         } else {
-                            PoliceInspectionEngine.createVisit(ticked, policeVisitCounter)
+                            nextEncounter = nextEncounter.copy(secondsRemaining = rem)
                         }
-                        nextManualDoorOpen = false
-                        nextKnockSeq += 1L
-                        nextKnockUntil = now + 2400L
-                        if (isSwat) {
-                            bannerMsg = "SWAT RAID OUTSIDE 240 E 6TH: ${nextVisit.officerName}!"
-                            speechMsg = "YO!! LAPD SWAT OUT ON 6TH ST?!"
+                    } else if (!SurvivalEngine.isKnockedOut(ticked) && !stillSleeping) {
+                        policeVisitCountdownSec -= dtLoopSec
+                        doorDashCountdownSec -= dtLoopSec
+                        neighborCountdownSec -= dtLoopSec
+                        urbanEncounterCountdownSec -= dtLoopSec
+                        moralDilemmaCountdownSec -= dtLoopSec
+                        if (doorDashCountdownSec <= 0) {
+                            doorDashCounter += 1L
+                            nextDash = DoorDashEngine.createDelivery(
+                                deliveryId = doorDashCounter,
+                                didKrappyOrder = false,
+                            )
+                            nextManualDoorOpen = false
+                            nextKnockSeq += 1L
+                            nextKnockUntil = now + 2400L
+                            bannerMsg = "DOOR SMASH: ${nextDash.dasherName} WITH ${nextDash.food.name.uppercase()}!"
+                            speechMsg = "WHO'S KNOCKIN'? MIGHT BE DOOR SMASH!"
                             speechExp = now + 7000L
-                        } else {
-                            bannerMsg = "KNOCK KNOCK: ${nextVisit.officerName} AT THE DOOR!"
+                            doorDashCountdownSec = 78
+                            if (policeVisitCountdownSec < 18) policeVisitCountdownSec = 18
+                            if (neighborCountdownSec < 18) neighborCountdownSec = 18
+                            if (urbanEncounterCountdownSec < 18) urbanEncounterCountdownSec = 18
+                            if (moralDilemmaCountdownSec < 18) moralDilemmaCountdownSec = 18
+                        } else if (neighborCountdownSec <= 0) {
+                            neighborCounter += 1L
+                            nextNeighbor = NeighborVisitEngine.createVisit(neighborCounter)
+                            nextManualDoorOpen = false
+                            nextKnockSeq += 1L
+                            nextKnockUntil = now + 2400L
+                            bannerMsg = "KNOCK KNOCK: ${nextNeighbor.profile.name} AT THE DOOR!"
+                            speechMsg = "SOMEBODY FROM 6TH ST AT THE DOOR..."
+                            speechExp = now + 7000L
+                            neighborCountdownSec = 68
+                            if (policeVisitCountdownSec < 18) policeVisitCountdownSec = 18
+                            if (doorDashCountdownSec < 18) doorDashCountdownSec = 18
+                            if (urbanEncounterCountdownSec < 18) urbanEncounterCountdownSec = 18
+                            if (moralDilemmaCountdownSec < 18) moralDilemmaCountdownSec = 18
+                        } else if (policeVisitCountdownSec <= 0) {
+                            policeVisitCounter += 1L
+                            val swatChancePct = if (ticked.karma < 0L || recentDisturbanceBurst > 0) 45 else 28
+                            val isSwat = ((now + simTickCount * 17L) % 100L) < swatChancePct
+                            nextVisit = if (isSwat) {
+                                PoliceInspectionEngine.createSwatRaid(ticked, policeVisitCounter)
+                            } else {
+                                PoliceInspectionEngine.createVisit(ticked, policeVisitCounter)
+                            }
+                            nextManualDoorOpen = false
+                            nextKnockSeq += 1L
+                            nextKnockUntil = now + 2400L
+                            if (isSwat) {
+                                bannerMsg = "SWAT RAID OUTSIDE 240 E 6TH: ${nextVisit.officerName}!"
+                                speechMsg = "YO!! LAPD SWAT OUT ON 6TH ST?!"
+                                speechExp = now + 7000L
+                            } else {
+                                bannerMsg = "KNOCK KNOCK: ${nextVisit.officerName} AT THE DOOR!"
+                            }
+                            policeVisitCountdownSec = if (ticked.karma < 0L) 78 else 105
+                            if (doorDashCountdownSec < 18) doorDashCountdownSec = 18
+                            if (neighborCountdownSec < 18) neighborCountdownSec = 18
+                            if (urbanEncounterCountdownSec < 18) urbanEncounterCountdownSec = 18
+                            if (moralDilemmaCountdownSec < 18) moralDilemmaCountdownSec = 18
+                        } else if (urbanEncounterCountdownSec <= 0) {
+                            urbanEncounterCounter += 1L
+                            nextEncounter = UrbanEncounterEngine.createEncounter(urbanEncounterCounter)
+                            bannerMsg = "URBAN ENCOUNTER: ${nextEncounter.scenario.title}!"
+                            speechMsg = "SOMEONE OUTSIDE ON THE BLOCK..."
+                            speechExp = now + 7000L
+                            urbanEncounterCountdownSec = 85
+                            if (policeVisitCountdownSec < 18) policeVisitCountdownSec = 18
+                            if (doorDashCountdownSec < 18) doorDashCountdownSec = 18
+                            if (neighborCountdownSec < 18) neighborCountdownSec = 18
+                            if (moralDilemmaCountdownSec < 18) moralDilemmaCountdownSec = 18
+                        } else if (moralDilemmaCountdownSec <= 0 && nextMoralDilemma == null) {
+                            moralDilemmaCounter += 1L
+                            nextMoralDilemma = MoralDilemmaEngine.createDilemma(moralDilemmaCounter)
+                            bannerMsg = "MORAL DILEMMA: ${nextMoralDilemma.dilemma.title} [IDLE TIME PAUSED]"
+                            speechMsg = "WAIT... WHAT'S HAPPENING OUT THERE?!"
+                            speechExp = now + 7000L
+                            moralDilemmaCountdownSec = 110 + (simTickCount % 35).toInt()
+                            if (policeVisitCountdownSec < 20) policeVisitCountdownSec = 20
+                            if (doorDashCountdownSec < 20) doorDashCountdownSec = 20
+                            if (neighborCountdownSec < 20) neighborCountdownSec = 20
+                            if (urbanEncounterCountdownSec < 20) urbanEncounterCountdownSec = 20
                         }
-                        policeVisitCountdownSec = if (ticked.karma < 0L) 78 else 105
-                        if (doorDashCountdownSec < 18) doorDashCountdownSec = 18
-                        if (neighborCountdownSec < 18) neighborCountdownSec = 18
                     }
                 }
 
@@ -709,77 +1121,328 @@ class KrappyViewModel(
                     }
                 }
 
+                val dayAdvanced = ticked.dayCount > current.dayCount
                 _localSave.value = ticked
-                _session.value = sess.copy(
-                    isSleeping = stillSleeping,
-                    isSittingOnChair = nextSittingOnChair,
-                    speechText = speechMsg,
-                    speechExpiresAtMs = speechExp,
-                    weatherSecondsRemaining = nextWeatherSec,
-                    dayCycleProgress = nextDayCycle,
-                    statusBanner = bannerMsg,
-                    policeVisit = nextVisit,
-                    policeEvasion = nextEvasion,
-                    doorDashVisit = nextDash,
-                    neighborVisit = nextNeighbor,
-                    doorKnockSeq = nextKnockSeq,
-                    doorOpenSeq = nextOpenSeq,
-                    doorShutSeq = nextShutSeq,
-                    doorKnockUntilMs = nextKnockUntil,
-                    manualDoorOpen = nextManualDoorOpen,
-                    windowHitSeq = nextWindowHitSeq,
-                    windowHitAtMs = nextWindowHitAtMs,
-                    windowCrackSpots = nextCrackSpots,
-                    windowPromptSeq = nextWindowPromptSeq,
-                    doorBreachSeq = nextDoorBreachSeq,
-                    doorBreachAtMs = nextDoorBreachAtMs,
-                    doorPromptSeq = nextDoorPromptSeq,
-                    scannerState = nextScanner,
-                    fridgeWalkRequestSeq = nextFridgeWalkSeq,
-                    wallArtSpots = decayOutcome.updatedPieces,
-                    vandalismRisk = nextVandalismRisk,
-                    vandalismAlertSeq = nextVandalismAlertSeq,
-                    territoryLossAlertSeq = nextTerritoryLossAlertSeq,
-                    activeTaggingSpotId = if (isActivelyTagging) sess.activeTaggingSpotId else null,
-                )
+                hasDirtyLocalChanges = true
+                _syncStatus.update {
+                    it.copy(
+                        localDayCount = ticked.dayCount,
+                        localCoins = ticked.coins,
+                        localKarma = ticked.karma,
+                        lastLocalTickEpochMs = ticked.lastTickEpochMs,
+                        hasPendingLocalChanges = true,
+                    )
+                }
+                _session.update { currentSess ->
+                    currentSess.copy(
+                        isSleeping = stillSleeping,
+                        isSittingOnChair = nextSittingOnChair,
+                        speechText = speechMsg,
+                        speechExpiresAtMs = speechExp,
+                        weatherSecondsRemaining = nextWeatherSec,
+                        dayCycleProgress = nextDayCycle,
+                        statusBanner = bannerMsg,
+                        policeVisit = nextVisit,
+                        policeEvasion = nextEvasion,
+                        doorDashVisit = nextDash,
+                        neighborVisit = nextNeighbor,
+                        urbanEncounter = nextEncounter,
+                        activeMoralDilemma = nextMoralDilemma,
+                        doorKnockSeq = nextKnockSeq,
+                        doorOpenSeq = nextOpenSeq,
+                        doorShutSeq = nextShutSeq,
+                        doorKnockUntilMs = nextKnockUntil,
+                        manualDoorOpen = nextManualDoorOpen,
+                        windowHitSeq = nextWindowHitSeq,
+                        windowHitAtMs = nextWindowHitAtMs,
+                        windowCrackSpots = nextCrackSpots,
+                        windowPromptSeq = nextWindowPromptSeq,
+                        doorBreachSeq = nextDoorBreachSeq,
+                        doorBreachAtMs = nextDoorBreachAtMs,
+                        doorPromptSeq = nextDoorPromptSeq,
+                        scannerState = nextScanner,
+                        fridgeWalkRequestSeq = nextFridgeWalkSeq,
+                        wallArtSpots = decayOutcome.updatedPieces,
+                        vandalismRisk = nextVandalismRisk,
+                        vandalismAlertSeq = nextVandalismAlertSeq,
+                        territoryLossAlertSeq = nextTerritoryLossAlertSeq,
+                        activeTaggingSpotId = if (isActivelyTagging) currentSess.activeTaggingSpotId else null,
+                        recentJunkFinds = nextRecentJunkFinds,
+                        lastJunkFoundAtMs = nextJunkFoundAtMs,
+                    )
+                }
 
                 ticksSinceSync++
-                if (ticksSinceSync >= 8) {
+                if (dayAdvanced || ticksSinceSync >= 5) {
                     ticksSinceSync = 0
-                    syncToCloud(ticked)
+                    backupStore?.saveBackup(
+                        userId = currentUserId,
+                        save = ticked,
+                        pendingSync = true,
+                        commitImmediately = dayAdvanced,
+                    )
+                    _syncStatus.update { it.copy(lastLocalBackupEpochMs = now) }
+                    syncSignal.tryEmit(Unit)
                 }
             }
         }
     }
 
-    private fun syncToCloud(save: KrappySave) {
-        viewModelScope.launch {
-            val res = repository.saveProgress(currentUserId, save)
-            res.onSuccess {
-                _session.update { sess ->
-                    val b = sess.statusBanner
-                    if (b != null && (b.startsWith("Save failed:") || b.startsWith("Cloud sync error:"))) {
-                        sess.copy(statusBanner = null)
-                    } else {
-                        sess
-                    }
-                }
-            }.onFailure { e ->
-                _session.update { it.copy(statusBanner = "Save failed: ${e.localizedMessage}") }
+    private fun startSyncWorker() {
+        syncWorkerJob?.cancel()
+        syncWorkerJob = viewModelScope.launch {
+            syncSignal.collect {
+                executeSerializedSync(triggerLabel = "auto", verifyServer = false)
             }
         }
+    }
+
+    private suspend fun executeSerializedSync(
+        triggerLabel: String,
+        verifyServer: Boolean,
+    ): Boolean = syncMutex.withLock {
+        val snapshotToSync = _localSave.value ?: return@withLock false
+        val attemptAt = System.currentTimeMillis()
+        backupStore?.saveBackup(
+            userId = currentUserId,
+            save = snapshotToSync,
+            pendingSync = true,
+            commitImmediately = verifyServer,
+        )
+        _syncStatus.update {
+            it.copy(
+                phase = SyncPhase.SYNCING,
+                lastAttemptEpochMs = attemptAt,
+                lastLocalBackupEpochMs = attemptAt,
+                localDayCount = snapshotToSync.dayCount,
+                localCoins = snapshotToSync.coins,
+                localKarma = snapshotToSync.karma,
+                lastLocalTickEpochMs = snapshotToSync.lastTickEpochMs,
+            )
+        }
+
+        val res = repository.saveProgress(
+            userId = currentUserId,
+            save = snapshotToSync,
+            timeoutMs = if (verifyServer) 12_000L else 10_000L,
+        )
+        res.fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    is CloudSaveOutcome.ServerConfirmed -> {
+                        val confirmedAt = if (verifyServer) {
+                            val verified = repository.verifyServerSave(currentUserId).getOrNull()
+                            System.currentTimeMillis().also { ts ->
+                                if (verified != null) {
+                                    _syncStatus.update { s ->
+                                        s.copy(
+                                            cloudDayCount = verified.dayCount,
+                                            cloudCoins = verified.coins,
+                                            cloudKarma = verified.karma,
+                                            lastCloudTickEpochMs = verified.lastTickEpochMs,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            outcome.syncedAtEpochMs
+                        }
+
+                        val latestNow = _localSave.value
+                        val newerChangesArrived = latestNow != null && (
+                            latestNow.dayCount != snapshotToSync.dayCount ||
+                                latestNow.coins != snapshotToSync.coins ||
+                                latestNow.karma != snapshotToSync.karma ||
+                                latestNow.lastTickEpochMs > snapshotToSync.lastTickEpochMs
+                            )
+                        hasDirtyLocalChanges = newerChangesArrived
+                        if (!newerChangesArrived) {
+                            backupStore?.markCloudSynced(
+                                userId = currentUserId,
+                                syncedEpochMs = confirmedAt,
+                                cloudDayCount = snapshotToSync.dayCount,
+                                commitImmediately = verifyServer,
+                            )
+                        }
+                        retrySyncJob?.cancel()
+                        _syncStatus.update { s ->
+                            s.copy(
+                                phase = if (newerChangesArrived) SyncPhase.QUEUED_LOCAL else SyncPhase.SYNCED,
+                                isCloudConnected = true,
+                                hasPendingLocalChanges = newerChangesArrived,
+                                hasUnconfirmedServerWrites = false,
+                                lastSyncedEpochMs = confirmedAt,
+                                cloudDayCount = maxOf(s.cloudDayCount, snapshotToSync.dayCount),
+                                cloudCoins = if (verifyServer) s.cloudCoins else snapshotToSync.coins,
+                                cloudKarma = if (verifyServer) s.cloudKarma else snapshotToSync.karma,
+                                lastCloudTickEpochMs = maxOf(s.lastCloudTickEpochMs, snapshotToSync.lastTickEpochMs),
+                                totalSyncsThisSession = s.totalSyncsThisSession + 1,
+                                retryCount = 0,
+                                lastErrorMessage = null,
+                                recentEvents = prependSyncEvent(
+                                    s.recentEvents,
+                                    SyncEventEntry(
+                                        timestampEpochMs = confirmedAt,
+                                        message = if (verifyServer) {
+                                            "Force-sync verified on Cloud Firestore (Day ${snapshotToSync.dayCount})"
+                                        } else {
+                                            "Cloud synced Day ${snapshotToSync.dayCount} ($triggerLabel)"
+                                        },
+                                    ),
+                                ),
+                            )
+                        }
+                        _session.update { sess ->
+                            val b = sess.statusBanner
+                            if (b != null && (b.startsWith("Save failed:") || b.startsWith("Cloud sync error:"))) {
+                                sess.copy(statusBanner = null)
+                            } else {
+                                sess
+                            }
+                        }
+                        if (newerChangesArrived) {
+                            syncSignal.tryEmit(Unit)
+                        }
+                        true
+                    }
+                    is CloudSaveOutcome.QueuedOffline -> {
+                        hasDirtyLocalChanges = true
+                        _syncStatus.update { s ->
+                            s.copy(
+                                phase = SyncPhase.QUEUED_LOCAL,
+                                isCloudConnected = false,
+                                hasPendingLocalChanges = true,
+                                hasUnconfirmedServerWrites = true,
+                                recentEvents = prependSyncEvent(
+                                    s.recentEvents,
+                                    SyncEventEntry(
+                                        timestampEpochMs = outcome.queuedAtEpochMs,
+                                        message = "Offline / slow server — Day ${snapshotToSync.dayCount} queued in local cache",
+                                    ),
+                                ),
+                            )
+                        }
+                        scheduleSyncRetry(delayMs = 5_000L)
+                        false
+                    }
+                }
+            },
+            onFailure = { e ->
+                val msg = e.localizedMessage ?: "Failed to save to Cloud Firestore"
+                hasDirtyLocalChanges = true
+                backupStore?.markSyncError(currentUserId, msg, pendingSync = true)
+                val nextAttemptCount = (_syncStatus.value.retryCount + 1)
+                _syncStatus.update { s ->
+                    s.copy(
+                        phase = SyncPhase.ERROR,
+                        hasPendingLocalChanges = true,
+                        retryCount = nextAttemptCount,
+                        lastErrorMessage = msg,
+                        recentEvents = prependSyncEvent(
+                            s.recentEvents,
+                            SyncEventEntry(System.currentTimeMillis(), "Save error: $msg", isError = true),
+                        ),
+                    )
+                }
+                _session.update { it.copy(statusBanner = "Save failed: $msg") }
+                val delayMs = (2_000L shl (nextAttemptCount - 1).coerceAtMost(4)).coerceAtMost(30_000L)
+                scheduleSyncRetry(delayMs = delayMs)
+                false
+            },
+        )
+    }
+
+    private fun scheduleSyncRetry(delayMs: Long) {
+        retrySyncJob?.cancel()
+        retrySyncJob = viewModelScope.launch {
+            delay(delayMs)
+            if (hasDirtyLocalChanges) {
+                syncSignal.tryEmit(Unit)
+            }
+        }
+    }
+
+    private fun prependSyncEvent(
+        existing: List<SyncEventEntry>,
+        entry: SyncEventEntry,
+    ): List<SyncEventEntry> = (listOf(entry) + existing).take(14)
+
+    private fun syncToCloud(save: KrappySave, commitBackupNow: Boolean = false) {
+        val now = System.currentTimeMillis()
+        hasDirtyLocalChanges = true
+        backupStore?.saveBackup(
+            userId = currentUserId,
+            save = save,
+            pendingSync = true,
+            commitImmediately = commitBackupNow,
+        )
+        _syncStatus.update {
+            it.copy(
+                lastLocalBackupEpochMs = now,
+                localDayCount = save.dayCount,
+                localCoins = save.coins,
+                localKarma = save.karma,
+                lastLocalTickEpochMs = save.lastTickEpochMs,
+                hasPendingLocalChanges = true,
+            )
+        }
+        syncSignal.tryEmit(Unit)
     }
 
     fun flushToCloud() {
         val current = _localSave.value ?: return
+        val stamped = current.copy(lastTickEpochMs = System.currentTimeMillis())
+        _localSave.value = stamped
         ticksSinceSync = 0
-        syncToCloud(current.copy(lastTickEpochMs = System.currentTimeMillis()))
+        syncToCloud(stamped, commitBackupNow = true)
+    }
+
+    fun requestSyncIfDirty() {
+        if (hasDirtyLocalChanges || _syncStatus.value.phase != SyncPhase.SYNCED) {
+            syncSignal.tryEmit(Unit)
+        }
+    }
+
+    fun forceSyncNow() {
+        val current = _localSave.value ?: return
+        val now = System.currentTimeMillis()
+        val stamped = current.copy(lastTickEpochMs = now)
+        _localSave.value = stamped
+        hasDirtyLocalChanges = true
+        ticksSinceSync = 0
+        _syncStatus.update {
+            it.copy(
+                phase = SyncPhase.SYNCING,
+                recentEvents = prependSyncEvent(
+                    it.recentEvents,
+                    SyncEventEntry(now, "Manual force-sync started (Day ${stamped.dayCount})..."),
+                ),
+            )
+        }
+        viewModelScope.launch {
+            repository.ensureInitialSave(currentUserId)
+            val confirmed = executeSerializedSync(triggerLabel = "manual", verifyServer = true)
+            _session.update {
+                it.copy(
+                    statusBanner = if (confirmed) {
+                        "CLOUD SAVE VERIFIED • DAY ${stamped.dayCount}"
+                    } else {
+                        "SAVED LOCALLY • CLOUD RETRY QUEUED"
+                    }
+                )
+            }
+        }
     }
 
     suspend fun flushBeforeSignOut() {
         val current = _localSave.value ?: return
+        val stamped = current.copy(lastTickEpochMs = System.currentTimeMillis())
+        _localSave.value = stamped
         ticksSinceSync = 0
-        repository.saveProgress(currentUserId, current.copy(lastTickEpochMs = System.currentTimeMillis()))
+        backupStore?.saveBackup(currentUserId, stamped, pendingSync = true, commitImmediately = true)
+        withContext(NonCancellable) {
+            executeSerializedSync(triggerLabel = "signout", verifyServer = false)
+        }
     }
 
     fun requestKrappyWalkToFridge() {
@@ -1373,8 +2036,10 @@ class KrappyViewModel(
         val current = _localSave.value
         val wasSitting = _session.value.isSittingOnChair
         val now = System.currentTimeMillis()
+        var updatedSave: KrappySave? = null
         if (sit && !wasSitting && current != null) {
-            _localSave.value = KarmaEngine.applyKarmaEvent(current.copy(lastTickEpochMs = now), +1L, "Chair rest")
+            updatedSave = KarmaEngine.applyKarmaEvent(current.copy(lastTickEpochMs = now), +1L, "Chair rest")
+            _localSave.value = updatedSave
         }
         _session.update {
             it.copy(
@@ -1383,6 +2048,9 @@ class KrappyViewModel(
                 speechText = if (sit) "CHAIR CREAKS BUT IT WORKS." else "BACK ON MY FEET.",
                 speechExpiresAtMs = now + 7000L,
             )
+        }
+        if (updatedSave != null) {
+            syncToCloud(updatedSave)
         }
     }
 
@@ -1411,6 +2079,7 @@ class KrappyViewModel(
                 speechExpiresAtMs = now + 7000L,
             )
         }
+        syncToCloud(updated)
     }
 
     fun onRagdollThrown(highSpeed: Boolean) {
@@ -1454,6 +2123,7 @@ class KrappyViewModel(
                 policeVisit = updatedVisit,
             )
         }
+        syncToCloud(updated)
     }
 
     fun answerDoor(): Boolean {
@@ -1855,6 +2525,176 @@ class KrappyViewModel(
         }
         syncToCloud(stamped)
         return outcome
+    }
+
+    fun resolveUrbanEncounter(choice: UrbanEncounterChoice): UrbanEncounterOutcome? {
+        val current = _localSave.value ?: return null
+        val encounter = _session.value.urbanEncounter ?: return null
+        if (encounter.resolved) return null
+        val now = System.currentTimeMillis()
+        val outcome = UrbanEncounterEngine.resolveEncounter(current, encounter, choice)
+        val stamped = outcome.updatedSave.copy(lastTickEpochMs = now)
+        _localSave.value = stamped
+        _session.update { sess ->
+            sess.copy(
+                speechText = outcome.krappyReply,
+                speechExpiresAtMs = now + 7000L,
+                statusBanner = outcome.statusBanner,
+                urbanEncounter = encounter.copy(
+                    resolved = true,
+                    secondsRemaining = 3,
+                ),
+            )
+        }
+        syncToCloud(stamped)
+        return outcome
+    }
+
+    fun resolveMoralDilemma(choiceId: String): MoralDilemmaOutcome? {
+        val current = _localSave.value ?: return null
+        val dilemmaState = _session.value.activeMoralDilemma ?: return null
+        if (dilemmaState.isResolved) return null
+        val now = System.currentTimeMillis()
+        val outcome = MoralDilemmaEngine.resolveChoice(current, dilemmaState, choiceId)
+        val stamped = outcome.updatedSave.copy(lastTickEpochMs = now)
+        _localSave.value = stamped
+        _session.update { sess ->
+            sess.copy(
+                speechText = outcome.krappyReaction,
+                speechExpiresAtMs = now + 7000L,
+                statusBanner = outcome.statusBanner,
+                activeMoralDilemma = dilemmaState.copy(
+                    isResolved = true,
+                    selectedChoiceId = choiceId,
+                    resolutionNarration = outcome.krappyReaction,
+                    statusBanner = outcome.statusBanner,
+                ),
+            )
+        }
+        syncToCloud(stamped)
+        return outcome
+    }
+
+    fun dismissMoralDilemma() {
+        val now = System.currentTimeMillis()
+        _session.update { sess ->
+            sess.copy(
+                activeMoralDilemma = null,
+                statusBanner = "IDLE LIFE RESUMED ON 6TH ST",
+                speechText = "AIGHT, BACK TO THE DAILY HUSTLE.",
+                speechExpiresAtMs = now + 5000L,
+            )
+        }
+    }
+
+    fun triggerMoralDilemmaManually() {
+        moralDilemmaCounter += 1L
+        val now = System.currentTimeMillis()
+        val dilemma = MoralDilemmaEngine.createDilemma(moralDilemmaCounter)
+        _session.update { sess ->
+            sess.copy(
+                activeMoralDilemma = dilemma,
+                statusBanner = "MORAL DILEMMA: ${dilemma.dilemma.title} [IDLE TIME PAUSED]",
+                speechText = "HOLD UP! MORAL SURVIVAL CHOICE...",
+                speechExpiresAtMs = now + 7000L,
+            )
+        }
+    }
+
+    fun collectIdleJunkCash(): Long {
+        val current = _localSave.value ?: return 0L
+        val now = System.currentTimeMillis()
+        val outcome = IdleJunkCollectorEngine.collectStash(current, nowEpochMs = now) ?: return 0L
+        _localSave.value = outcome.updatedSave
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "COLLECTED JUNK STASH: +$${outcome.collectedCoins} (${outcome.collectedItems} ITEMS HAULED!)",
+                speechText = "MY BUMS & RACCOONS CAME THROUGH WITH +$${outcome.collectedCoins}!",
+                speechExpiresAtMs = now + 6000L,
+            )
+        }
+        syncToCloud(outcome.updatedSave, commitBackupNow = true)
+        return outcome.collectedCoins
+    }
+
+    fun hireUrbanBum(): Boolean {
+        val current = _localSave.value ?: return false
+        val now = System.currentTimeMillis()
+        val updated = IdleJunkCollectorEngine.hireUrbanBum(current, nowEpochMs = now) ?: return false
+        _localSave.value = updated
+        val bumName = IdleJunkCollectorEngine.URBAN_BUMS
+            .getOrNull((updated.bumCollectorsCount - 1).coerceAtLeast(0))?.name ?: "STREET BUM"
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "HIRED $bumName FOR JUNK CREW (${updated.bumCollectorsCount}/${IdleJunkCollectorEngine.MAX_BUMS} BUMS)",
+                speechText = "$bumName JOINED THE 6TH ST SCRAP CREW!",
+                speechExpiresAtMs = now + 6000L,
+            )
+        }
+        syncToCloud(updated)
+        return true
+    }
+
+    fun adoptStrayRaccoon(): Boolean {
+        val current = _localSave.value ?: return false
+        val now = System.currentTimeMillis()
+        val updated = IdleJunkCollectorEngine.adoptStrayRaccoon(current, nowEpochMs = now) ?: return false
+        _localSave.value = updated
+        val raccoonName = IdleJunkCollectorEngine.STRAY_RACCOONS
+            .getOrNull((updated.raccoonCollectorsCount - 1).coerceAtLeast(0))?.name ?: "RACCOON"
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "ADOPTED $raccoonName (${updated.raccoonCollectorsCount}/${IdleJunkCollectorEngine.MAX_RACCOONS} RACCOONS)",
+                speechText = "$raccoonName IS RAIDIN' DUMPSTERS FOR US NOW!",
+                speechExpiresAtMs = now + 6000L,
+            )
+        }
+        syncToCloud(updated)
+        return true
+    }
+
+    fun upgradeJunkCart(): Boolean {
+        val current = _localSave.value ?: return false
+        val now = System.currentTimeMillis()
+        val updated = IdleJunkCollectorEngine.upgradeJunkCart(current, nowEpochMs = now) ?: return false
+        _localSave.value = updated
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "JUNK CART RIG UPGRADED TO LV.${updated.junkCartUpgradeLevel}!",
+                speechText = "REINFORCED SHOPPING CART HOLDS MORE SCRAP CASH!",
+                speechExpiresAtMs = now + 6000L,
+            )
+        }
+        syncToCloud(updated)
+        return true
+    }
+
+    fun recordRagdollSandboxCash(coinsEarned: Long, chaosScore: Int, impactCount: Int) {
+        if (coinsEarned <= 0L) return
+        val current = _localSave.value ?: return
+        val now = System.currentTimeMillis()
+        val afterTx = SurvivalEngine.recordTransaction(
+            save = current,
+            title = "Ragdoll Arena Chaos ($impactCount slams)",
+            amount = coinsEarned,
+            category = "RAGDOLL_ARENA",
+            nowMs = now,
+        )
+        val afterMission = DailyMissionEngine.advanceProgress(afterTx, MissionType.RAGDOLL_PLAY, impactCount.toLong().coerceAtLeast(1L))
+        val updated = afterMission.copy(
+            highScore = maxOf(afterMission.highScore, chaosScore.toLong()),
+            happiness = (afterMission.happiness + 8.0).coerceIn(0.0, 100.0),
+            lastTickEpochMs = now,
+        )
+        _localSave.value = updated
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "RAGDOLL ARENA PAYOUT: +$$coinsEarned ($impactCount CHAOS SLAMS)",
+                speechText = "SLAMMED THE ALLEY FOR +$$coinsEarned BUCKS!",
+                speechExpiresAtMs = now + 5500L,
+            )
+        }
+        syncToCloud(updated, commitBackupNow = true)
     }
 
     fun announceAction(speech: String) {
@@ -2593,6 +3433,7 @@ class KrappyViewModel(
                 statusBanner = "POSE STRESS RELIEF (+5 MOOD, +3 ENERGY)",
             )
         }
+        syncToCloud(relaxed)
     }
 
     fun toggleBoombox() {
@@ -2727,6 +3568,7 @@ class KrappyViewModel(
                 },
             )
         }
+        syncToCloud(updated)
     }
 
     fun updateLooseBricksCount(count: Int) {
@@ -2767,6 +3609,8 @@ class KrappyViewModel(
         val updated = AchievementEngine.addScraps(withMission, 1L)
         if (updated !== current) {
             _localSave.value = updated
+            backupStore?.saveBackup(currentUserId, updated, pendingSync = true, commitImmediately = false)
+            hasDirtyLocalChanges = true
         }
     }
 
@@ -2786,7 +3630,7 @@ class KrappyViewModel(
                 statusBanner = "HUSTLE PAYOUT: +$$earnedCoins (SCORE $score)",
             )
         }
-        syncToCloud(updated)
+        syncToCloud(updated, commitBackupNow = true)
     }
 
     fun consumeLocationMinigamePlay(): Boolean {
@@ -2797,6 +3641,7 @@ class KrappyViewModel(
         }
         val updated = SurvivalEngine.consumeLocationMinigamePlay(current, dateKey)
         _localSave.value = updated
+        syncToCloud(updated)
         return true
     }
 
@@ -2813,6 +3658,7 @@ class KrappyViewModel(
                 speechExpiresAtMs = now + 5000L,
             )
         }
+        syncToCloud(updated)
     }
 
     fun recordLocationMinigameResult(
@@ -3111,6 +3957,89 @@ class KrappyViewModel(
         val updated = StorefrontEngine.applyThemePurchase(current, themeId)
         _localSave.value = updated
         _session.update { it.copy(statusBanner = "APARTMENT THEME APPLIED: $themeId") }
+        syncToCloud(updated)
+    }
+
+    fun openSupplyCrate(tier: CrateTier, viaIap: Boolean): Boolean {
+        val current = _localSave.value ?: return false
+        val now = System.currentTimeMillis()
+        val saleWindow = CrateEngine.currentSaleWindow(now)
+        val neededCoins = saleWindow.effectiveCoins(tier)
+        if (!viaIap && current.coins < neededCoins) {
+            _session.update {
+                it.copy(statusBanner = "NEED $${neededCoins - current.coins} MORE FOR ${tier.label.uppercase()}!")
+            }
+            return false
+        }
+        val outcome = CrateEngine.openCrate(
+            save = current,
+            tier = tier,
+            catalog = catalog,
+            viaIap = viaIap,
+            nowMs = now,
+        ) ?: return false
+        _localSave.value = outcome.updatedSave
+        val dropSummary = outcome.drops.joinToString(", ") { it.item.name }
+        _session.update {
+            it.copy(
+                lastCrateOutcome = outcome,
+                speechText = "CRACKED A ${tier.label.uppercase()}! SNAGGED ${dropSummary.uppercase()}!",
+                speechExpiresAtMs = now + 7000L,
+                statusBanner = "${tier.label.uppercase()} OPENED: +$${outcome.bonusCoins + outcome.duplicateTotalCoins} & ${outcome.drops.size} ITEMS!",
+            )
+        }
+        syncToCloud(outcome.updatedSave)
+        return true
+    }
+
+    fun dismissCrateOutcome() {
+        _session.update { it.copy(lastCrateOutcome = null) }
+    }
+
+    fun recordTerrletWarzSpin(wagerCoins: Long, payoutCoins: Long, isJackpot: Boolean) {
+        val current = _localSave.value ?: return
+        val now = System.currentTimeMillis()
+        val safeWager = wagerCoins.coerceIn(0L, current.coins)
+        val safePayout = payoutCoins.coerceAtLeast(0L)
+        val netDelta = safePayout - safeWager
+        var updated = current.copy(
+            coins = (current.coins - safeWager + safePayout).coerceAtLeast(0L),
+            totalEarned = current.totalEarned + safePayout,
+            totalSpent = current.totalSpent + safeWager,
+            minigamesCompleted = current.minigamesCompleted + 1L,
+            highScore = maxOf(current.highScore, safePayout),
+            lastTickEpochMs = now,
+        )
+        if (isJackpot) {
+            updated = SurvivalEngine.recordTransaction(
+                save = updated.copy(
+                    coins = current.coins,
+                    totalEarned = current.totalEarned,
+                    totalSpent = current.totalSpent,
+                ),
+                title = "Terrlet Warz 💩💩💩 JACKPOT!",
+                amount = netDelta,
+                category = "ARCADE",
+                nowMs = now,
+            ).copy(
+                minigamesCompleted = updated.minigamesCompleted,
+                highScore = updated.highScore,
+                lastTickEpochMs = now,
+            )
+            updated = KarmaEngine.applyKarmaEvent(updated, 8L, "Terrlet Warz Jackpot 💩💩💩!")
+        } else if (safePayout > 0L) {
+            updated = KarmaEngine.applyKarmaEvent(updated, 1L, "Terrlet Warz Slot Win")
+        }
+        _localSave.value = updated
+        if (isJackpot) {
+            _session.update {
+                it.copy(
+                    speechText = "💩💩💩 TRIPLE POOP JACKPOT!! +$$safePayout ON TERRLET WARZ!!",
+                    speechExpiresAtMs = now + 7000L,
+                    statusBanner = "TERRLET WARZ JACKPOT! WON +$$safePayout STREET BUCKS!",
+                )
+            }
+        }
         syncToCloud(updated)
     }
 
@@ -3537,8 +4466,20 @@ class KrappyViewModel(
     }
 
     override fun onCleared() {
+        val latest = _localSave.value
+        if (latest != null) {
+            backupStore?.saveBackup(
+                userId = currentUserId,
+                save = latest.copy(lastTickEpochMs = System.currentTimeMillis()),
+                pendingSync = true,
+                commitImmediately = true,
+            )
+        }
         super.onCleared()
         simJob?.cancel()
+        cloudObserveJob?.cancel()
+        syncWorkerJob?.cancel()
+        retrySyncJob?.cancel()
     }
 
     private companion object {

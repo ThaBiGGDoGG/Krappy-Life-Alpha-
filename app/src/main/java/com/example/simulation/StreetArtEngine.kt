@@ -569,12 +569,12 @@ object StreetArtEngine {
         }
 
         val weatherMult = when (weather) {
-            WeatherType.STORM -> 1.55f
-            WeatherType.RAIN -> 1.35f
-            WeatherType.SMOG -> 1.15f
+            WeatherType.STORM -> 1.35f
+            WeatherType.RAIN -> 1.20f
+            WeatherType.SMOG -> 1.08f
             WeatherType.CLEAR, WeatherType.SUNNY -> 1.0f
         }
-        val baseDecayPerSec = 0.0115f
+        val baseDecayPerSec = 0.0014f
         val gangs = RivalGang.entries
 
         var changed = false
@@ -588,17 +588,17 @@ object StreetArtEngine {
             if (!piece.isTagged || piece.id == activeSpotId) {
                 piece
             } else {
-                val graceHeld = piece.taggedAtMs > 0L && (nowMs - piece.taggedAtMs) < 10_000L
-                val busyMult = if (piece.riskZone.isBusyArea) 1.25f else 1.0f
+                val graceHeld = piece.taggedAtMs > 0L && (nowMs - piece.taggedAtMs) < 60_000L
+                val busyMult = if (piece.riskZone.isBusyArea) 1.15f else 1.0f
                 val decayStep = baseDecayPerSec * weatherMult * busyMult * dtSeconds.toFloat()
                 val nextFreshness = (piece.paintFreshness - decayStep).coerceIn(0f, 1f)
                 if (nextFreshness != piece.paintFreshness) {
                     changed = true
                 }
 
-                val rivalRoll = if (!takeoverHappenedThisTick && !graceHeld && nextFreshness <= 0.65f) {
-                    val wearFactor = ((0.68f - nextFreshness) / 0.68f).coerceIn(0f, 1f)
-                    val chance = wearFactor * (if (piece.riskZone.isBusyArea) 0.068f else 0.032f) * dtSeconds.toFloat()
+                val rivalRoll = if (!takeoverHappenedThisTick && !graceHeld && nextFreshness <= 0.45f) {
+                    val wearFactor = ((0.48f - nextFreshness) / 0.48f).coerceIn(0f, 1f)
+                    val chance = wearFactor * (if (piece.riskZone.isBusyArea) 0.012f else 0.005f) * dtSeconds.toFloat()
                     random.nextFloat() < chance
                 } else {
                     false

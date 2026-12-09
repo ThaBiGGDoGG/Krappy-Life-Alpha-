@@ -66,6 +66,8 @@ import com.example.model.GraffitiStickerDefinition
 import com.example.model.ItemCategory
 import com.example.model.KrappySave
 import com.example.model.ShopItem
+import com.example.simulation.CrateEngine
+import com.example.simulation.CrateTier
 import com.example.simulation.DealCycleTier
 import com.example.simulation.DealRewardPayload
 import com.example.simulation.DealsEngine
@@ -78,6 +80,7 @@ import com.example.simulation.ThemeOption
 import com.example.ui.components.PixelConsumableObjectIcon
 import com.example.ui.components.PixelFurnitureIcon
 import com.example.ui.components.PixelPanel
+import com.example.ui.components.crateMarketplaceItems
 import com.example.ui.components.parseHexColor
 import com.example.ui.theme.AshGrey
 import com.example.ui.theme.AsphaltBlack
@@ -97,6 +100,7 @@ import kotlin.math.abs
 
 private enum class ShopFilterMode {
     ALL,
+    CRATES,
     DEALS,
     FOOD_DRINKS,
     CLEANING,
@@ -119,6 +123,8 @@ fun ShopScreen(
     onPurchaseTheme: (String) -> Unit = {},
     onPurchaseSticker: (String) -> Unit = {},
     onApplySticker: (String) -> Unit = {},
+    onPurchaseCrateIap: (CrateTier) -> Unit = {},
+    onPurchaseCrateCoins: (CrateTier) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var filterMode by remember { mutableStateOf(ShopFilterMode.ALL) }
@@ -142,6 +148,10 @@ fun ShopScreen(
             ?: activeDeals.firstOrNull { it.tier == DealCycleTier.LIMITED_TIME }
     }
 
+    val crateSaleWindow = remember(dealClockMs / 1000L) {
+        CrateEngine.currentSaleWindow(dealClockMs)
+    }
+
     val filteredItems = remember(catalog, filterMode, selectedCategory) {
         when (filterMode) {
             ShopFilterMode.ALL -> catalog
@@ -149,7 +159,7 @@ fun ShopScreen(
             ShopFilterMode.CLEANING -> catalog.filter { it.isCleaningSupply }
             ShopFilterMode.CRED -> catalog.filter { it.requiredKarma > 0 }
             ShopFilterMode.CATEGORY -> selectedCategory?.let { cat -> catalog.filter { it.category == cat } } ?: catalog
-            ShopFilterMode.DEALS, ShopFilterMode.LEDGER, ShopFilterMode.UPGRADES, ShopFilterMode.THEMES, ShopFilterMode.STICKERS -> emptyList()
+            ShopFilterMode.CRATES, ShopFilterMode.DEALS, ShopFilterMode.LEDGER, ShopFilterMode.UPGRADES, ShopFilterMode.THEMES, ShopFilterMode.STICKERS -> emptyList()
         }
     }
 
@@ -174,6 +184,16 @@ fun ShopScreen(
                     selectedCategory = null
                 },
                 tag = "filter_all",
+            )
+            ShopFilterChip(
+                label = "📦 CRATES",
+                selected = filterMode == ShopFilterMode.CRATES,
+                accentColor = NeonRed,
+                onClick = {
+                    filterMode = ShopFilterMode.CRATES
+                    selectedCategory = null
+                },
+                tag = "filter_crates",
             )
             ShopFilterChip(
                 label = "🔥 OFFERS",
@@ -265,6 +285,21 @@ fun ShopScreen(
         // Items List, Limited Time Offers, or Ledger View
         when (filterMode) {
             ShopFilterMode.LEDGER -> CashLedgerView(save = save)
+
+            ShopFilterMode.CRATES -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    crateMarketplaceItems(
+                        save = save,
+                        saleWindow = crateSaleWindow,
+                        onPurchaseCrateIap = onPurchaseCrateIap,
+                        onPurchaseCrateCoins = onPurchaseCrateCoins,
+                    )
+                }
+            }
 
             ShopFilterMode.DEALS -> {
                 DealsRotationView(

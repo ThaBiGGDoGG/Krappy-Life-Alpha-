@@ -927,6 +927,8 @@ class RagdollPhysics {
         storedFurnitureIds: Set<String> = emptySet(),
         lockedFurnitureIds: Set<String> = emptySet(),
         savedFurniturePositions: Map<String, String> = emptyMap(),
+        isHoldingSprayCan: Boolean = false,
+        sprayTargetPos: Offset? = null,
     ) {
         if (!initialized || boundsW <= 0f || boundsH <= 0f) return
         idleTimeSec += dtSec
@@ -1151,7 +1153,14 @@ class RagdollPhysics {
                 currentLifeActivity = LifeActivity.STAND_CHILL
                 activityTimerSec = 4.0f
             }
-            stepAutonomousDailyLife(boundsW, krappyGroundY, dtSec, lifeFurnitureIds)
+            stepAutonomousDailyLife(
+                boundsW = boundsW,
+                floorY = krappyGroundY,
+                dtSec = dtSec,
+                ownedFurnitureIds = lifeFurnitureIds,
+                isHoldingSprayCan = isHoldingSprayCan,
+                sprayTargetPos = sprayTargetPos,
+            )
         } else {
             isActivelyCrouchedInStealth = false
         }
@@ -1317,6 +1326,8 @@ class RagdollPhysics {
         floorY: Float,
         dtSec: Float,
         ownedFurnitureIds: Set<String>,
+        isHoldingSprayCan: Boolean = false,
+        sprayTargetPos: Offset? = null,
     ) {
         if (autoRearrangeCooldownSec > 0f) {
             autoRearrangeCooldownSec = max(0f, autoRearrangeCooldownSec - dtSec)
@@ -1383,6 +1394,8 @@ class RagdollPhysics {
                 pullToward(nodes[R_HAND], walkX + 42f + stride * 0.85f, neckY + 82f, 0.14f)
                 return
             }
+        } else if (isHoldingSprayCan) {
+            currentLifeActivity = LifeActivity.STAND_CHILL
         } else if (eatAnimTimerSec > 0f) {
             currentLifeActivity = LifeActivity.EAT_FOOD
         } else if (activityTimerSec <= 0f) {
@@ -1493,6 +1506,28 @@ class RagdollPhysics {
             else -> {
                 lookDirectionBias = sin(idleTimeSec * 0.45f) * 0.55f
             }
+        }
+
+        if (isHoldingSprayCan) {
+            val aimDir = sprayTargetPos?.let { (it.x - standX).coerceIn(-1f, 1f) } ?: 0.55f
+            lookDirectionBias = if (abs(aimDir) < 0.25f) 0.45f else aimDir
+            val shakeOffset = if (sprayTargetPos != null) {
+                sin(idleTimeSec * 22f) * 4.5f
+            } else {
+                sin(idleTimeSec * 5.2f) * 2.5f
+            }
+            val aimY = if (sprayTargetPos != null) {
+                (sprayTargetPos.y - 6f).coerceIn(floorY - 210f, floorY - 125f)
+            } else {
+                floorY - 156f
+            }
+            val handReachX = if (sprayTargetPos != null) {
+                standX + (sprayTargetPos.x - standX).coerceIn(-58f, 64f)
+            } else {
+                standX + 46f
+            }
+            rElbowTarget = Offset(standX + 34f, (aimY + 26f).coerceAtMost(floorY - 128f))
+            rHandTarget = Offset(handReachX, aimY + shakeOffset)
         }
 
         val footY = floorY - 12f
@@ -2096,5 +2131,231 @@ class RagdollPhysics {
         node.oldY = node.y - vy
         node.x += (targetX - node.x) * strength
         node.y += (targetY - node.y) * strength
+    }
+
+    fun resetSandboxPose(centerX: Float, floorY: Float, boundsH: Float = floorY / 0.85f) {
+        initialized = false
+        grabbedIndex = -1
+        standRecoveryFrames = 0
+        initIfNeeded(centerX, floorY, boundsH)
+    }
+
+    fun applyRadialExplosion(
+        originX: Float,
+        originY: Float,
+        radius: Float = 420f,
+        strength: Float = 26f,
+        upwardLift: Float = 15f,
+    ): Boolean {
+        if (!initialized || nodes.isEmpty()) return false
+        var hitAny = false
+        for (i in nodes.indices) {
+            val n = nodes[i]
+            val dx = n.x - originX
+            val dy = n.y - originY
+            val dist = hypot(dx, dy)
+            if (dist <= radius) {
+                hitAny = true
+                val falloff = (1f - (dist / radius)).coerceIn(0.22f, 1f)
+                val normLen = max(8f, dist)
+                val dirX = if (dist < 4f) ((i % 2) * 2f - 1f) * 0.6f else dx / normLen
+                val dirY = if (dist < 4f) -0.8f else dy / normLen
+                val spinBias = ((i % 5) - 2) * 1.4f * falloff
+                val impulseX = dirX * strength * falloff + spinBias
+                val impulseY = dirY * strength * falloff - upwardLift * falloff
+                n.oldX = n.x - impulseX.coerceIn(-38f, 38f)
+                n.oldY = n.y - impulseY.coerceIn(-38f, 38f)
+            }
+        }
+        if (hitAny) {
+            standRecoveryFrames = 44
+            clearPosedLimbs()
+            lookDirectionBias = 0f
+        }
+        return hitAny
+    }
+
+    fun applyShakeQuake(
+        dirX: Float,
+        dirY: Float,
+        intensity: Float = 22f,
+    ) {
+        if (!initialized || nodes.isEmpty()) return
+        val clampedMag = intensity.coerceIn(6f, 36f)
+        for (i in nodes.indices) {
+            val n = nodes[i]
+            val limbChaosX = ((i * 37) % 11 - 5) * 0.85f
+            val limbChaosY = ((i * 53) % 9) * 0.75f
+            val ix = (dirX * clampedMag + limbChaosX).coerceIn(-34f, 34f)
+            val iy = (-abs(dirY * 0.65f + 0.55f) * clampedMag - limbChaosY).coerceIn(-34f, -4f)
+            n.oldX = n.x - ix
+            n.oldY = n.y - iy
+        }
+        standRecoveryFrames = 48
+        clearPosedLimbs()
+        lookDirectionBias = 0f
+    }
+
+    fun stepSandboxRagdoll(
+        boundsW: Float,
+        boundsH: Float,
+        floorY: Float,
+        gravityScale: Float = 1f,
+        obstacles: List<Rect> = emptyList(),
+        standBiasX: Float? = null,
+        dtSec: Float = 0.016f,
+    ): Float {
+        if (!initialized || boundsW <= 0f || boundsH <= 0f || nodes.size != 15) return 0f
+        idleTimeSec += dtSec
+        if (standRecoveryFrames > 0) {
+            standRecoveryFrames--
+        }
+
+        val gravity = 0.72f * gravityScale
+        val damping = if (abs(gravityScale) < 0.08f) 0.992f else 0.984f
+        for (i in nodes.indices) {
+            if (i == grabbedIndex) continue
+            val n = nodes[i]
+            val vx = (n.x - n.oldX) * damping
+            val vy = (n.y - n.oldY) * damping
+            n.oldX = n.x
+            n.oldY = n.y
+            n.x += vx
+            n.y += vy + gravity
+        }
+
+        val speed = currentSpeed()
+        if (grabbedIndex >= 0) {
+            val g = nodes[grabbedIndex]
+            g.oldX = g.x
+            g.oldY = g.y
+            g.x += (grabTarget.x - g.x) * 0.78f
+            g.y += (grabTarget.y - g.y) * 0.78f
+        } else if (gravityScale > 0.25f && standRecoveryFrames == 0 && speed < 2.2f && nodes[PELVIS].y > floorY - 145f) {
+            val standX = (standBiasX ?: nodes[PELVIS].x).coerceIn(58f, (boundsW - 58f).coerceAtLeast(58f))
+            val breathe = sin(idleTimeSec * 2.2f)
+            val footY = floorY - 12f
+            val kneeY = floorY - 58f
+            val hipY = floorY - 102f
+            val pelvisY = floorY - 104f
+            val neckY = floorY - 184f + breathe * 1.2f
+            val headY = floorY - 230f + breathe * 1.6f
+            pullAndDamp(nodes[L_FOOT], standX - 18f, footY, 0.14f, 0.76f)
+            pullAndDamp(nodes[R_FOOT], standX + 18f, footY, 0.14f, 0.76f)
+            pullAndDamp(nodes[L_KNEE], standX - 16f, kneeY, 0.12f, 0.78f)
+            pullAndDamp(nodes[R_KNEE], standX + 16f, kneeY, 0.12f, 0.78f)
+            pullAndDamp(nodes[PELVIS], standX, pelvisY, 0.15f, 0.78f)
+            pullAndDamp(nodes[L_HIP], standX - 15f, hipY, 0.12f, 0.78f)
+            pullAndDamp(nodes[R_HIP], standX + 15f, hipY, 0.12f, 0.78f)
+            pullAndDamp(nodes[NECK], standX, neckY, 0.12f, 0.80f)
+            pullAndDamp(nodes[HEAD], standX, headY, 0.12f, 0.80f)
+        }
+
+        var peakImpactSpeed = 0f
+        repeat(6) {
+            for (s in sticks) {
+                val a = nodes[s.a]
+                val b = nodes[s.b]
+                val sdx = b.x - a.x
+                val sdy = b.y - a.y
+                val dist = max(0.001f, hypot(sdx, sdy))
+                val diff = (s.length - dist) / dist * s.stiffness
+                val offsetX = sdx * diff * 0.5f
+                val offsetY = sdy * diff * 0.5f
+                if (s.a != grabbedIndex) {
+                    a.x -= offsetX
+                    a.y -= offsetY
+                }
+                if (s.b != grabbedIndex) {
+                    b.x += offsetX
+                    b.y += offsetY
+                }
+            }
+
+            for (i in nodes.indices) {
+                val n = nodes[i]
+                val minX = n.radius + 10f
+                val maxX = (boundsW - n.radius - 10f).coerceAtLeast(minX)
+                val minY = n.radius + 10f
+                val maxY = (floorY - n.radius).coerceAtLeast(minY)
+
+                if (n.x < minX) {
+                    val vx = n.x - n.oldX
+                    peakImpactSpeed = max(peakImpactSpeed, abs(vx))
+                    n.x = minX
+                    n.oldX = n.x + vx * 0.58f
+                } else if (n.x > maxX) {
+                    val vx = n.x - n.oldX
+                    peakImpactSpeed = max(peakImpactSpeed, abs(vx))
+                    n.x = maxX
+                    n.oldX = n.x + vx * 0.58f
+                }
+
+                if (n.y < minY) {
+                    val vy = n.y - n.oldY
+                    peakImpactSpeed = max(peakImpactSpeed, abs(vy))
+                    n.y = minY
+                    n.oldY = n.y + vy * 0.58f
+                } else if (n.y > maxY) {
+                    val vx = n.x - n.oldX
+                    val vy = n.y - n.oldY
+                    peakImpactSpeed = max(peakImpactSpeed, abs(vy))
+                    n.y = maxY
+                    n.oldY = n.y + vy * 0.44f
+                    n.oldX = n.x - vx * 0.80f
+                }
+
+                for (rect in obstacles) {
+                    val closestX = n.x.coerceIn(rect.left, rect.right)
+                    val closestY = n.y.coerceIn(rect.top, rect.bottom)
+                    val cdx = n.x - closestX
+                    val cdy = n.y - closestY
+                    val dist = hypot(cdx, cdy)
+                    if (dist < n.radius) {
+                        val vx = n.x - n.oldX
+                        val vy = n.y - n.oldY
+                        val hitSpeed = hypot(vx, vy)
+                        peakImpactSpeed = max(peakImpactSpeed, hitSpeed)
+                        if (dist > 0.001f) {
+                            val nx = cdx / dist
+                            val ny = cdy / dist
+                            val overlap = n.radius - dist
+                            n.x += nx * overlap
+                            n.y += ny * overlap
+                            val vn = vx * nx + vy * ny
+                            if (vn < 0f) {
+                                n.oldX = n.x - (vx - 1.52f * vn * nx)
+                                n.oldY = n.y - (vy - 1.52f * vn * ny)
+                            }
+                        } else {
+                            // Node center inside rect: push out along shortest axis
+                            val penLeft = abs(n.x - rect.left)
+                            val penRight = abs(rect.right - n.x)
+                            val penTop = abs(n.y - rect.top)
+                            val penBottom = abs(rect.bottom - n.y)
+                            when (minOf(penLeft, penRight, penTop, penBottom)) {
+                                penTop -> {
+                                    n.y = rect.top - n.radius
+                                    n.oldY = n.y + vy * 0.45f
+                                }
+                                penBottom -> {
+                                    n.y = rect.bottom + n.radius
+                                    n.oldY = n.y + vy * 0.45f
+                                }
+                                penLeft -> {
+                                    n.x = rect.left - n.radius
+                                    n.oldX = n.x + vx * 0.55f
+                                }
+                                else -> {
+                                    n.x = rect.right + n.radius
+                                    n.oldX = n.x + vx * 0.55f
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return peakImpactSpeed
     }
 }

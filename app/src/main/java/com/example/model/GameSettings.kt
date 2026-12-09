@@ -9,7 +9,7 @@ data class GameSettings(
     val streamerSafeAudio: Boolean = false,
     val backgroundScannerEnabled: Boolean = true,
     val screenShakeAndFlashEnabled: Boolean = true,
-    val crtScanlinesEnabled: Boolean = false,
+    val crtScanlinesEnabled: Boolean = true,
     val scannerAutoExpand: Boolean = true,
     val scannerColorThemeId: String = "SPECTRUM",
     val scannerNeonGlowEnabled: Boolean = true,
