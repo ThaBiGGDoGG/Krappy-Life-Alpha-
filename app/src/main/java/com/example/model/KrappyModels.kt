@@ -272,9 +272,19 @@ data class KrappySave(
     val pendingJunkCash: Long = 0L,
     val pendingJunkCount: Long = 0L,
     val lastJunkCollectEpochMs: Long = 0L,
+    val territoryBlocks: List<TerritoryBlockState> = emptyList(),
+    val lastTerritoryTickEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+    @get:Exclude
+    val totalTerritoryStash: Long
+        get() = territoryBlocks.sumOf { it.accumulatedCash }
+
+    @get:Exclude
+    val controlledBlocksCount: Int
+        get() = territoryBlocks.count { it.isControlled }
+
     @get:Exclude
     val sprayedTagOnlyIds: List<String>
         get() = sprayedGraffitiIds.filter { !GraffitiStickerCatalog.isStickerId(it) }

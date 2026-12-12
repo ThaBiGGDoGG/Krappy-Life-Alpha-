@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.LocalLaundryService
 import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Train
@@ -199,6 +200,7 @@ private fun LocationCard(
         "LocalPolice" -> Icons.Default.LocalPolice
         "LocalDining" -> Icons.Default.LocalDining
         "Deck" -> Icons.Default.Deck
+        "Shield" -> Icons.Default.Security
         else -> Icons.Default.LocationCity
     }
 

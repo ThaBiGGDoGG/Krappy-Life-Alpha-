@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.model.KrappySave
+import com.example.model.TerritoryCatalog
 import com.example.model.WeatherType
 import com.example.simulation.DailyMissionEngine
 import com.example.simulation.InventoryEngine
@@ -289,6 +290,8 @@ class KrappyRepository(
             "pendingJunkCash" to 0L,
             "pendingJunkCount" to 0L,
             "lastJunkCollectEpochMs" to nowMs,
+            "territoryBlocks" to TerritoryCatalog.defaultStates().map { it.toFirestoreMap() },
+            "lastTerritoryTickEpochMs" to nowMs,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
@@ -373,6 +376,8 @@ class KrappyRepository(
             "pendingJunkCash" to save.pendingJunkCash.coerceIn(0L, 1_000_000L),
             "pendingJunkCount" to save.pendingJunkCount.coerceIn(0L, 1_000_000L),
             "lastJunkCollectEpochMs" to save.lastJunkCollectEpochMs.coerceAtLeast(0L),
+            "territoryBlocks" to save.territoryBlocks.map { it.toFirestoreMap() },
+            "lastTerritoryTickEpochMs" to save.lastTerritoryTickEpochMs.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
     }

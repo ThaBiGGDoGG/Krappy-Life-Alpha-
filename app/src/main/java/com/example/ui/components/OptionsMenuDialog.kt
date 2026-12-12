@@ -29,6 +29,11 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
@@ -36,6 +41,8 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +54,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,6 +70,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.BuildConfig
 import com.example.audio.LocalSoundEffectManager
 import com.example.model.GameSettings
+import com.example.model.VisualStyleMode
 import com.example.ui.theme.AshGrey
 import com.example.ui.theme.AsphaltBlack
 import com.example.ui.theme.BodegaGreen
@@ -66,6 +78,8 @@ import com.example.ui.theme.BorderPixel
 import com.example.ui.theme.BrickDark
 import com.example.ui.theme.ChalkWhite
 import com.example.ui.theme.NeonRed
+import com.example.ui.theme.PixelCrtGreen
+import com.example.ui.theme.PixelNeonCyan
 import com.example.ui.theme.RainCyan
 import com.example.ui.theme.SteelPanel
 import com.example.ui.theme.StreetAmber
@@ -139,6 +153,186 @@ fun OptionsMenuDialog(
                             tint = ChalkWhite,
                         )
                     }
+                }
+
+                // Display Style Option Menu Button & Quick Style Selector (Clean / Scan Lines / Retro / Pixel)
+                var styleMenuExpanded by remember { mutableStateOf(false) }
+                val styleAccent = when (settings.visualStyle) {
+                    VisualStyleMode.CLEAN -> BodegaGreen
+                    VisualStyleMode.SCAN_LINES -> RainCyan
+                    VisualStyleMode.RETRO -> StreetAmber
+                    VisualStyleMode.PIXEL -> PixelNeonCyan
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(AsphaltBlack, RoundedCornerShape(6.dp))
+                        .border(1.5.dp, styleAccent.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "Display Style",
+                                tint = styleAccent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "DISPLAY & VISUAL STYLE",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ChalkWhite,
+                            )
+                        }
+                        Text(
+                            text = settings.visualStyle.chipLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = styleAccent,
+                        )
+                    }
+
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                sfx?.playButtonClick()
+                                styleMenuExpanded = true
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SteelPanel,
+                                contentColor = ChalkWhite,
+                            ),
+                            border = BorderStroke(1.5.dp, styleAccent),
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("display_style_menu_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "Choose Display Style",
+                                tint = styleAccent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "STYLE MENU: ${settings.visualStyle.displayTitle}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = "Expand Style Menu",
+                                tint = styleAccent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = styleMenuExpanded,
+                            onDismissRequest = { styleMenuExpanded = false },
+                            modifier = Modifier
+                                .background(BrickDark)
+                                .border(1.dp, styleAccent),
+                        ) {
+                            VisualStyleMode.entries.forEach { mode ->
+                                val isSelected = settings.visualStyle == mode
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = mode.displayTitle,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isSelected) styleAccent else ChalkWhite,
+                                            )
+                                            Text(
+                                                text = mode.description,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                color = AshGrey,
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = styleAccent,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        sfx?.playButtonClick()
+                                        styleMenuExpanded = false
+                                        onSettingsChanged(settings.copy(visualStyle = mode))
+                                    },
+                                    modifier = Modifier.testTag("dropdown_style_${mode.name.lowercase()}"),
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        VisualStyleMode.entries.forEach { mode ->
+                            val selected = settings.visualStyle == mode
+                            val modeColor = when (mode) {
+                                VisualStyleMode.CLEAN -> BodegaGreen
+                                VisualStyleMode.SCAN_LINES -> RainCyan
+                                VisualStyleMode.RETRO -> StreetAmber
+                                VisualStyleMode.PIXEL -> PixelCrtGreen
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (selected) modeColor.copy(alpha = 0.22f) else BrickDark,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) modeColor else BorderPixel,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        sfx?.playButtonClick()
+                                        onSettingsChanged(settings.copy(visualStyle = mode))
+                                    }
+                                    .testTag("style_option_${mode.name.lowercase()}"),
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = mode.chipLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.5.sp,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        ),
+                                        color = if (selected) modeColor else AshGrey,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = settings.visualStyle.description,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                        color = AshGrey,
+                    )
                 }
 
                 // Master Volume Slider
@@ -397,27 +591,7 @@ fun OptionsMenuDialog(
                     )
                 }
 
-                // CRT Scanlines Toggle
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(AsphaltBlack)
-                        .border(1.dp, BorderPixel)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("RETRO CRT SCANLINES", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = ChalkWhite)
-                        Text("16-bit arcade screen filter effect", style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp), color = RainCyan)
-                    }
-                    Switch(
-                        checked = settings.crtScanlinesEnabled,
-                        onCheckedChange = { onSettingsChanged(settings.copy(crtScanlinesEnabled = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = RainCyan, checkedTrackColor = BrickDark),
-                        modifier = Modifier.testTag("crt_scanlines_toggle"),
-                    )
-                }
+                // Display style is configured in the top Display & Visual Style selector above.
 
                 Button(
                     onClick = {

@@ -77,6 +77,12 @@ function validCreatePayload(uid, nowMs = Date.now() - 2000) {
     unlockedApartmentThemes: ["SLUM"],
     dailyMinigamePlaysDateKey: "",
     dailyMinigamePlaysUsed: 0,
+    bumCollectorsCount: 1,
+    raccoonCollectorsCount: 1,
+    junkCartUpgradeLevel: 1,
+    pendingJunkCash: 0,
+    pendingJunkCount: 0,
+    lastJunkCollectEpochMs: nowMs,
     createdAt: ts,
     updatedAt: ts,
   };
@@ -175,6 +181,12 @@ test("Authenticated owner: valid create, get, and partial update succeed", async
         scannerManualPowerOff: false,
         activeApartmentTheme: "NEON_LOFT",
         unlockedApartmentThemes: ["SLUM", "NEON_LOFT"],
+        bumCollectorsCount: 2,
+        raccoonCollectorsCount: 3,
+        junkCartUpgradeLevel: 2,
+        pendingJunkCash: 42,
+        pendingJunkCount: 14,
+        lastJunkCollectEpochMs: Date.now() - 500,
         lastTickEpochMs: Date.now() - 500,
         updatedAt: new Date(Date.now() - 500),
       },
@@ -266,11 +278,86 @@ test("Schema & integrity guards: reject @DocumentId id field, ghost fields, inva
     })
   );
 
-  // Partial update mirroring KrappyRepository.saveProgress (dayCount = 106)
+  // Valid create, then test partial & full update mirroring KrappyRepository.buildUpdateMap
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(base));
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       dayCount: 106,
       karma: 150000,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      hunger: 72.5,
+      sleep: 65.0,
+      hygiene: 80.0,
+      happiness: 91.0,
+      energy: 60.0,
+      coins: 520,
+      totalEarned: 890,
+      totalSpent: 370,
+      cashTransactions: [
+        {
+          id: "tx_ragdoll_1",
+          title: "Ragdoll Physics Chaos Smash",
+          amount: 25,
+          timestampEpochMs: Date.now() - 1000,
+          category: "RAGDOLL",
+        },
+      ],
+      comfortRating: 45,
+      highScore: 340,
+      dayCount: 107,
+      weather: "SMOG",
+      equippedHatId: "hat_raiders_cap",
+      equippedShirtId: "shirt_raiders_jersey",
+      equippedPantsId: "pants_dark_jeans",
+      equippedShoesId: "shoes_retro_sneakers",
+      equippedAccessoryId: "acc_gold_chain",
+      ownedItemIds: [...base.ownedItemIds, "hat_beanie"],
+      ownedFurnitureIds: [...base.ownedFurnitureIds, "furn_mini_fridge"],
+      storedFurnitureIds: [],
+      lockedFurnitureIds: ["furn_broken_chair"],
+      furniturePositions: { furn_mini_fridge: "2:1" },
+      furnitureCondition: { furn_broken_chair: 92.0, furn_mini_fridge: 99.0 },
+      fridgeSlots: [{ itemId: "food_dollar_slice", count: 2 }],
+      backpackSlots: [{ itemId: "food_soda", count: 1 }],
+      doorCondition: 94.0,
+      windowCondition: 88.0,
+      windowBarsInstalled: true,
+      windowReinforcedGlass: false,
+      lastTickEpochMs: Date.now() - 500,
+      dailyMissionDateKey: "2026-12-09",
+      dailyMissions: base.dailyMissions,
+      dailyStreak: 4,
+      dailyAllClearBonusClaimed: false,
+      karma: 42,
+      karmaLog: ["+5 Ragdoll Hustle"],
+      streetCred: 120,
+      sprayedGraffitiIds: ["tag_brick_crown"],
+      scrapsCollected: 45,
+      scrapCategoryCounts: { METAL: 20, RECYCLE: 15, TECH: 10 },
+      minigamesCompleted: 6,
+      claimedAchievementIds: ["ach_first_buck"],
+      claimedDealIds: [],
+      proScannerUnlocked: true,
+      scannerManualPowerOff: false,
+      autoWashUnlocked: false,
+      unbreakableGearUnlocked: false,
+      bigCashStashUnlocked: true,
+      unlimitedPlaysUnlocked: false,
+      vipPassUnlocked: false,
+      activeApartmentTheme: "SLUM",
+      unlockedApartmentThemes: ["SLUM"],
+      dailyMinigamePlaysDateKey: "2026-12-09",
+      dailyMinigamePlaysUsed: 2,
+      bumCollectorsCount: 3,
+      raccoonCollectorsCount: 2,
+      junkCartUpgradeLevel: 4,
+      pendingJunkCash: 185,
+      pendingJunkCount: 28,
+      lastJunkCollectEpochMs: Date.now() - 500,
       updatedAt: new Date(Date.now() - 400),
     })
   );
@@ -297,8 +384,7 @@ test("Schema & integrity guards: reject @DocumentId id field, ghost fields, inva
     })
   );
 
-  // Valid create, then reject mutating immutable createdAt or userId
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(base));
+  // Reject mutating immutable createdAt or userId
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       createdAt: new Date(Date.now() - 500),
@@ -308,6 +394,20 @@ test("Schema & integrity guards: reject @DocumentId id field, ghost fields, inva
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       userId: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject out-of-range junk crew counts
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      bumCollectorsCount: 99,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      pendingJunkCash: -5,
       updatedAt: new Date(Date.now() - 500),
     })
   );

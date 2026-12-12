@@ -544,6 +544,16 @@ object SurvivalEngine {
         )
     }
 
+    fun removeSprayedGraffiti(save: KrappySave, tagId: String): KrappySave {
+        if (!save.sprayedGraffitiIds.contains(tagId)) return save
+        val updated = save.sprayedGraffitiIds.filter { it != tagId }
+        return save.copy(sprayedGraffitiIds = updated)
+    }
+
+    fun clearAllSprayedGraffiti(save: KrappySave): KrappySave {
+        return save.copy(sprayedGraffitiIds = emptyList())
+    }
+
     fun buyGraffitiSticker(save: KrappySave, stickerId: String): KrappySave? {
         val sticker = GraffitiStickerCatalog.getSticker(stickerId) ?: return null
         if (save.ownedItemIds.contains(stickerId)) return null

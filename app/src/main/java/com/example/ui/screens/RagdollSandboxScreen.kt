@@ -125,6 +125,7 @@ private enum class SandboxPropKind(val label: String, val radius: Float, val pri
     TIRE("TIRE", 22f, "#212121", "#616161"),
     CAN("SCRAP CAN", 15f, "#29B6F6", "#E1F5FE"),
     RADIO("BOOMBOX", 22f, "#37474F", "#FFB300"),
+    EXPLOSIVE_BARREL("EXPLOSIVE BARREL", 23f, "#D32F2F", "#FFEB3B"),
 }
 
 private data class SandboxProp(
@@ -561,7 +562,26 @@ fun RagdollSandboxScreen(
 
                         // Knock ragdoll actors when fast prop hits them
                         val pSpeed = hypot(p.vx, p.vy)
-                        if (pSpeed > 180f) {
+                        if (p.kind == SandboxPropKind.EXPLOSIVE_BARREL) {
+                            val actors = listOf(krappyRagdoll) + npcActors.map { it.ragdoll }
+                            var detonated = pSpeed > 160f
+                            if (!detonated) {
+                                for (rd in actors) {
+                                    val pc = rd.pelvisCenter()
+                                    if (hypot(pc.x - p.x, pc.y - p.y) < r + 38f && rd.currentSpeed() > 5f) {
+                                        detonated = true
+                                        break
+                                    }
+                                }
+                            }
+                            if (detonated) {
+                                triggerShockwaveBlast(p.x, p.y, radius = 350f, strength = 34f, earnCash = false)
+                                awardChaosCash(8L, scoreGain = 85, x = p.x, y = p.y - 22f, color = NeonRed, labelPrefix = "BOOM +$")
+                                spawnSparks(p.x, p.y, count = 18, color = StreetAmber)
+                                p.vy = -600f
+                                p.vx = (Random.nextFloat() - 0.5f) * 400f
+                            }
+                        } else if (pSpeed > 180f) {
                             val actors = listOf(krappyRagdoll) + npcActors.map { it.ragdoll }
                             actors.forEach { rd ->
                                 val pc = rd.pelvisCenter()
@@ -1248,6 +1268,12 @@ private fun DrawScope.drawSandboxProp3D(p: SandboxProp) {
                 drawLine(accent, Offset(p.x - r, p.y - r), Offset(p.x + r, p.y + r), strokeWidth = 2.5f)
                 drawLine(accent, Offset(p.x + r, p.y - r), Offset(p.x - r, p.y + r), strokeWidth = 2.5f)
                 drawRoundRect(Color(0xFF0A0C10), Offset(p.x - r, p.y - r), Size(r * 2f, r * 2f), CornerRadius(4f, 4f), style = Stroke(2f))
+            }
+            SandboxPropKind.EXPLOSIVE_BARREL -> {
+                drawRoundRect(primary, Offset(p.x - r * 0.85f, p.y - r), Size(r * 1.7f, r * 2f), CornerRadius(6f, 6f))
+                drawRect(accent, Offset(p.x - r * 0.85f, p.y - 4f), Size(r * 1.7f, 8f))
+                drawRect(accent, Offset(p.x - r * 0.85f, p.y - r * 0.6f), Size(r * 1.7f, 6f))
+                drawCircle(Color.Black, r * 0.28f, Offset(p.x, p.y - r + 3f))
             }
         }
     }

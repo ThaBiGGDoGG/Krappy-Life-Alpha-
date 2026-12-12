@@ -439,7 +439,7 @@ fun KrappyRagdollCanvas(
         val h = canvasHeight.toFloat()
         if (viewW > 0f && h > 0f) {
             val worldW = computeApartmentWorldWidth(viewW)
-            val floorY = h * 0.85f
+            val floorY = h * 0.72f
             newlyCompleted.forEach { piece ->
                 emotionSystem.spawnDamageNumber(
                     origin = Offset(worldW * piece.xFrac, floorY * piece.yFrac - 28f),
@@ -465,7 +465,7 @@ fun KrappyRagdollCanvas(
             val h = canvasHeight.toFloat()
             if (viewW > 0f && h > 0f) {
                 val worldW = computeApartmentWorldWidth(viewW)
-                val floorY = h * 0.85f
+                val floorY = h * 0.72f
                 val windows = computeApartmentWindows(worldW, floorY)
                 val spot = parseWindowCrackSpots(latestWindowCrackSpots, save.windowCondition).lastOrNull()
                     ?: Triple(1, 0.56f, 0.44f)
@@ -503,7 +503,7 @@ fun KrappyRagdollCanvas(
             val h = canvasHeight.toFloat()
             if (viewW > 0f && h > 0f) {
                 val worldW = computeApartmentWorldWidth(viewW)
-                val floorY = h * 0.85f
+                val floorY = h * 0.72f
                 emotionSystem.spawnDamageNumber(
                     origin = Offset(worldW - 62f, floorY - 258f),
                     amountText = "-35 DOOR",
@@ -527,7 +527,7 @@ fun KrappyRagdollCanvas(
             val h = canvasHeight.toFloat()
             if (viewW > 0f && h > 0f) {
                 val worldW = computeApartmentWorldWidth(viewW)
-                val floorY = h * 0.85f
+                val floorY = h * 0.72f
                 val stagger = ((furnitureDropSeq % 5L) - 2L) * 28f
                 val dropCenterX = cameraScrollX + viewW * 0.5f + stagger
                 val droppedKind = ragdoll.dropItemIntoApartment(
@@ -571,7 +571,7 @@ fun KrappyRagdollCanvas(
             val h = canvasHeight.toFloat()
             if (viewW > 0f && h > 0f) {
                 val worldW = computeApartmentWorldWidth(viewW)
-                val floorY = h * 0.85f
+                val floorY = h * 0.72f
                 val krappyGroundY = ragdoll.foregroundFloorY(h, floorY)
                 val spawnX = if (ragdoll.nodes.size == 15) {
                     (ragdoll.pelvisCenter().x + 48f).coerceIn(48f, worldW - 48f)
@@ -710,7 +710,7 @@ fun KrappyRagdollCanvas(
                 val h = canvasHeight.toFloat()
                 if (viewW > 0f && h > 0f) {
                     val worldW = computeApartmentWorldWidth(viewW)
-                    val floorY = h * 0.85f
+                    val floorY = h * 0.72f
                     val krappyGroundY = ragdoll.foregroundFloorY(h, floorY)
                     val doorW = (worldW * 0.08f).coerceIn(72f, 96f)
                     val doorX = worldW - doorW - 14f
@@ -1910,7 +1910,7 @@ fun KrappyRagdollCanvas(
             val viewW = size.width
             val h = size.height
             val worldW = computeApartmentWorldWidth(viewW)
-            val floorY = h * 0.85f
+            val floorY = h * 0.72f
             val krappyGroundY = ragdoll.foregroundFloorY(h, floorY)
             val weather = WeatherType.fromRaw(save.weather)
             val globalLight = DayNightCycleEngine.computeLightProperties(
@@ -4293,8 +4293,110 @@ private fun DrawScope.drawProceduralStreetArtPiece(
     }
 }
 
+private fun DrawScope.drawCustomPixelArtGraffitiTag(centerX: Float, centerY: Float, tagId: String) {
+    val design = com.example.model.CustomGraffitiStore.getDesign(tagId) ?: return
+    val primaryColor = parseHexColor(design.primaryColorHex)
+    val secondaryColor = parseHexColor(design.secondaryColorHex)
+
+    // Aerosol overspray glow behind the pixel art
+    if (design.aerosolMist) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(
+                    primaryColor.copy(alpha = 0.48f),
+                    secondaryColor.copy(alpha = 0.22f),
+                    primaryColor.copy(alpha = 0.06f),
+                    Color.Transparent,
+                ),
+                center = Offset(centerX, centerY),
+                radius = 42f,
+            ),
+            radius = 42f,
+            center = Offset(centerX, centerY),
+        )
+    }
+
+    val pixelSize = 3.6f
+    val gridWidth = 12 * pixelSize
+    val startX = centerX - gridWidth / 2f
+    val startY = centerY - gridWidth / 2f
+
+    // Soft drop shadow on urban brick
+    for (y in 0 until 12) {
+        for (x in 0 until 12) {
+            val colorIdx = design.getPixel(x, y)
+            if (colorIdx > 0) {
+                drawRect(
+                    color = Color.Black.copy(alpha = 0.48f),
+                    topLeft = Offset(startX + x * pixelSize + 1.2f, startY + y * pixelSize + 1.2f),
+                    size = Size(pixelSize, pixelSize),
+                )
+            }
+        }
+    }
+
+    // Render 12x12 pixel art with chunky graffiti bevels
+    for (y in 0 until 12) {
+        for (x in 0 until 12) {
+            val colorIdx = design.getPixel(x, y)
+            if (colorIdx > 0) {
+                val col = com.example.model.CustomGraffitiPalette.getColor(colorIdx)
+                val px = startX + x * pixelSize
+                val py = startY + y * pixelSize
+
+                drawRect(
+                    color = col,
+                    topLeft = Offset(px, py),
+                    size = Size(pixelSize, pixelSize),
+                )
+                drawRect(
+                    color = Color.White.copy(alpha = 0.26f),
+                    topLeft = Offset(px, py),
+                    size = Size(pixelSize, pixelSize * 0.28f),
+                )
+                drawRect(
+                    color = Color.Black.copy(alpha = 0.32f),
+                    topLeft = Offset(px, py + pixelSize * 0.72f),
+                    size = Size(pixelSize, pixelSize * 0.28f),
+                )
+            }
+        }
+    }
+
+    // Paint drips running down the brick wall
+    if (design.hasDrips) {
+        val dripCol = primaryColor.copy(alpha = 0.88f)
+        val dripOffsets = listOf(
+            (-12f to 10f),
+            (-2f to 16f),
+            (8f to 12f),
+        )
+        for ((dx, len) in dripOffsets) {
+            val dripX = centerX + dx
+            val dripStartY = centerY + gridWidth / 2f - 2f
+            drawLine(
+                color = dripCol,
+                start = Offset(dripX, dripStartY),
+                end = Offset(dripX, dripStartY + len),
+                strokeWidth = 2.2f,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = dripCol,
+                radius = 1.8f,
+                center = Offset(dripX, dripStartY + len),
+            )
+        }
+    }
+}
+
 private fun DrawScope.drawSprayedGraffitiTag(centerX: Float, centerY: Float, tagId: String) {
     val def = GraffitiCatalog.getDefinition(tagId) ?: return
+    if (def.symbolType == "CUSTOM" || tagId.startsWith(com.example.model.CustomGraffitiDesign.ID_PREFIX)) {
+        drawCustomPixelArtGraffitiTag(centerX, centerY, tagId)
+        return
+    }
+
     val primary = parseHexColor(def.primaryColorHex)
     val secondary = parseHexColor(def.secondaryColorHex)
 

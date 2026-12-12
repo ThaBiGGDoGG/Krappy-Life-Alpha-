@@ -601,7 +601,16 @@ class KrappyViewModel(
                 )
             }
         }
-        return junkTick.updatedSave
+        val initBlocks = com.example.simulation.TerritoryEngine.ensureInitialized(junkTick.updatedSave.territoryBlocks)
+        val offlineTerritoryTick = com.example.simulation.TerritoryEngine.tickTerritoryIncome(
+            blocks = initBlocks,
+            lastTickEpochMs = if (junkTick.updatedSave.lastTerritoryTickEpochMs > 0L) junkTick.updatedSave.lastTerritoryTickEpochMs else normalized.lastTickEpochMs,
+            nowEpochMs = now,
+        )
+        return junkTick.updatedSave.copy(
+            territoryBlocks = offlineTerritoryTick.updatedBlocks,
+            lastTerritoryTickEpochMs = now,
+        )
     }
 
     private fun startSimulationLoop() {
@@ -676,6 +685,18 @@ class KrappyViewModel(
                     sess.recentJunkFinds
                 }
                 val nextJunkFoundAtMs = if (junkTickOutcome.finds.isNotEmpty()) now else sess.lastJunkFoundAtMs
+
+                // Gang Territory passive income tick
+                val initializedBlocks = com.example.simulation.TerritoryEngine.ensureInitialized(ticked.territoryBlocks)
+                val territoryTick = com.example.simulation.TerritoryEngine.tickTerritoryIncome(
+                    blocks = initializedBlocks,
+                    lastTickEpochMs = if (ticked.lastTerritoryTickEpochMs > 0L) ticked.lastTerritoryTickEpochMs else now - (dtLoopSec * 1000L).toLong(),
+                    nowEpochMs = now,
+                )
+                ticked = ticked.copy(
+                    territoryBlocks = territoryTick.updatedBlocks,
+                    lastTerritoryTickEpochMs = now,
+                )
 
                 // Track time-based daily missions
                 if (sess.isSleeping) {
@@ -1564,6 +1585,56 @@ class KrappyViewModel(
                 speechText = "SPRAYED GRAFFITI TAG! +STREET CRED",
                 speechExpiresAtMs = now + 7000L,
                 statusBanner = "SPRAYED TAG • STREET CRED INCREASED",
+            )
+        }
+        syncToCloud(updated)
+    }
+
+    fun sprayCustomGraffiti(design: com.example.model.CustomGraffitiDesign, context: android.content.Context? = null) {
+        com.example.model.CustomGraffitiStore.saveDesign(context, design)
+        val current = _localSave.value ?: return
+        val now = System.currentTimeMillis()
+        val updated = SurvivalEngine.sprayGraffiti(current, design.id)?.copy(lastTickEpochMs = now)
+        if (updated != null) {
+            _localSave.value = updated
+            _session.update {
+                it.copy(
+                    speechText = "FRESH PIXEL BURNER ON THE BRICK! +${design.streetCredBonus} CRED",
+                    speechExpiresAtMs = now + 7000L,
+                    statusBanner = "CUSTOM TAG SPRAYED • ${design.name.uppercase()} ON BRICK WALL",
+                )
+            }
+            syncToCloud(updated)
+        } else {
+            _session.update {
+                it.copy(statusBanner = "CANNOT SPRAY TAG — NEED $${design.cost} OR ALREADY ON WALL")
+            }
+        }
+    }
+
+    fun removeSprayedGraffiti(tagId: String) {
+        val current = _localSave.value ?: return
+        val now = System.currentTimeMillis()
+        val updated = SurvivalEngine.removeSprayedGraffiti(current, tagId).copy(lastTickEpochMs = now)
+        _localSave.value = updated
+        _session.update {
+            it.copy(
+                statusBanner = "BUFFED WALL • REMOVED GRAFFITI TAG",
+            )
+        }
+        syncToCloud(updated)
+    }
+
+    fun clearAllSprayedGraffiti() {
+        val current = _localSave.value ?: return
+        val now = System.currentTimeMillis()
+        val updated = SurvivalEngine.clearAllSprayedGraffiti(current).copy(lastTickEpochMs = now)
+        _localSave.value = updated
+        _session.update {
+            it.copy(
+                speechText = "BUFFED THE WHOLE WALL CLEAN!",
+                speechExpiresAtMs = now + 4000L,
+                statusBanner = "ALL GRAFFITI WIPED CLEAN FROM APARTMENT BRICK WALL",
             )
         }
         syncToCloud(updated)
@@ -2667,6 +2738,167 @@ class KrappyViewModel(
         }
         syncToCloud(updated)
         return true
+    }
+
+    fun collectAllTerritoryCash(): Long {
+        val current = _localSave.value ?: return 0L
+        val blocks = com.example.simulation.TerritoryEngine.ensureInitialized(current.territoryBlocks)
+        val (updatedBlocks, cashEarned) = com.example.simulation.TerritoryEngine.collectAllCash(blocks)
+        if (cashEarned <= 0L) return 0L
+
+        val now = System.currentTimeMillis()
+        val afterTx = SurvivalEngine.recordTransaction(
+            save = current,
+            title = "Territory Turf Racket Payout",
+            amount = cashEarned,
+            category = "TERRITORY_INCOME",
+        )
+        val updated = afterTx.copy(
+            territoryBlocks = updatedBlocks,
+            lastTickEpochMs = now,
+        )
+        _localSave.value = updated
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "COLLECTED +$$cashEarned FROM CONTROLLED CITY BLOCKS!",
+                speechText = "TERRITORY PAYS OFF! COPPED $$cashEarned IN TURF CASH!",
+                speechExpiresAtMs = now + 6000L,
+            )
+        }
+        syncToCloud(updated)
+        return cashEarned
+    }
+
+    fun collectBlockTerritoryCash(blockId: String): Long {
+        val current = _localSave.value ?: return 0L
+        val blocks = com.example.simulation.TerritoryEngine.ensureInitialized(current.territoryBlocks)
+        val (updatedBlocks, cashEarned) = com.example.simulation.TerritoryEngine.collectBlockCash(blocks, blockId)
+        if (cashEarned <= 0L) return 0L
+
+        val def = com.example.model.TerritoryCatalog.getBlock(blockId)
+        val blockName = def?.name ?: "City Block"
+        val now = System.currentTimeMillis()
+        val afterTx = SurvivalEngine.recordTransaction(
+            save = current,
+            title = "$blockName Turf Payout",
+            amount = cashEarned,
+            category = "TERRITORY_INCOME",
+        )
+        val updated = afterTx.copy(
+            territoryBlocks = updatedBlocks,
+            lastTickEpochMs = now,
+        )
+        _localSave.value = updated
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "COLLECTED +$$cashEarned FROM $blockName!",
+                speechText = "COLLECTED FROM $blockName!",
+                speechExpiresAtMs = now + 4000L,
+            )
+        }
+        syncToCloud(updated)
+        return cashEarned
+    }
+
+    fun upgradeTerritoryBlock(blockId: String): Boolean {
+        val current = _localSave.value ?: return false
+        val blocks = com.example.simulation.TerritoryEngine.ensureInitialized(current.territoryBlocks)
+        val res = com.example.simulation.TerritoryEngine.upgradeBlock(blocks, blockId, current.coins) ?: return false
+        val (updatedBlocks, cost) = res
+
+        val def = com.example.model.TerritoryCatalog.getBlock(blockId)
+        val blockName = def?.name ?: "City Block"
+        val now = System.currentTimeMillis()
+        val afterTx = SurvivalEngine.recordTransaction(
+            save = current,
+            title = "Upgrade $blockName Turf",
+            amount = -cost,
+            category = "TERRITORY_UPGRADE",
+        )
+        val upgradedBlock = updatedBlocks.find { it.blockId == blockId }
+        val newLevel = upgradedBlock?.level ?: 1
+        val updated = afterTx.copy(
+            territoryBlocks = updatedBlocks,
+            streetCred = afterTx.streetCred + 25L,
+            lastTickEpochMs = now,
+        )
+        _localSave.value = updated
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "$blockName UPGRADED TO LV.$newLevel! (+PASSIVE CASH RATE)",
+                speechText = "UPGRADED $blockName TO LEVEL $newLevel! MORE CASH FLOW!",
+                speechExpiresAtMs = now + 6000L,
+            )
+        }
+        syncToCloud(updated)
+        return true
+    }
+
+    fun hireTerritoryEnforcer(blockId: String, role: com.example.model.EnforcerRole): Boolean {
+        val current = _localSave.value ?: return false
+        val blocks = com.example.simulation.TerritoryEngine.ensureInitialized(current.territoryBlocks)
+        val res = com.example.simulation.TerritoryEngine.hireEnforcer(blocks, blockId, role, current.coins) ?: return false
+        val (updatedBlocks, cost) = res
+
+        val def = com.example.model.TerritoryCatalog.getBlock(blockId)
+        val blockName = def?.name ?: "City Block"
+        val now = System.currentTimeMillis()
+        val afterTx = SurvivalEngine.recordTransaction(
+            save = current,
+            title = "Station ${role.title} at $blockName",
+            amount = -cost,
+            category = "TERRITORY_ENFORCER",
+        )
+        val updated = afterTx.copy(
+            territoryBlocks = updatedBlocks,
+            streetCred = afterTx.streetCred + 15L,
+            lastTickEpochMs = now,
+        )
+        _localSave.value = updated
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "STATIONED ${role.title.uppercase()} AT $blockName! (+REVENUE BOOST)",
+                speechText = "${role.title} IS GUARDING OUR TURF AT $blockName!",
+                speechExpiresAtMs = now + 6000L,
+            )
+        }
+        syncToCloud(updated)
+        return true
+    }
+
+    fun winTurfWar(blockId: String, scoreEarned: Int) {
+        val current = _localSave.value ?: return
+        val blocks = com.example.simulation.TerritoryEngine.ensureInitialized(current.territoryBlocks)
+        val updatedBlocks = com.example.simulation.TerritoryEngine.captureTerritory(blocks, blockId)
+
+        val def = com.example.model.TerritoryCatalog.getBlock(blockId)
+        val blockName = def?.name ?: "City Block"
+        val cashReward = 150L + scoreEarned * 2L
+        val credReward = 60L
+
+        val now = System.currentTimeMillis()
+        val afterTx = SurvivalEngine.recordTransaction(
+            save = current,
+            title = "Turf War Victory: $blockName",
+            amount = cashReward,
+            category = "TURF_WAR_VICTORY",
+        )
+        val updated = afterTx.copy(
+            territoryBlocks = updatedBlocks,
+            streetCred = afterTx.streetCred + credReward,
+            happiness = (afterTx.happiness + 20.0).coerceIn(0.0, 100.0),
+            minigamesCompleted = afterTx.minigamesCompleted + 1L,
+            lastTickEpochMs = now,
+        )
+        _localSave.value = updated
+        _session.update { sess ->
+            sess.copy(
+                statusBanner = "TURF CAPTURED! $blockName IS NOW YOURS! (+$$cashReward, +$credReward CRED)",
+                speechText = "WE RUN $blockName NOW! PASSIVE CASH UNLOCKED!",
+                speechExpiresAtMs = now + 7500L,
+            )
+        }
+        syncToCloud(updated)
     }
 
     fun recordRagdollSandboxCash(coinsEarned: Long, chaosScore: Int, impactCount: Int) {

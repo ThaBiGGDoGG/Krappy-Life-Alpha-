@@ -108,6 +108,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Storefront
@@ -165,8 +166,10 @@ import com.example.data.CatalogLoader
 import com.example.data.KrappyRepository
 import com.example.data.LocalSaveBackupStore
 import com.example.model.GameSettings
+import com.example.model.GameSettingsStore
 import com.example.model.KrappySave
 import com.example.model.ShopItem
+import com.example.model.VisualStyleMode
 import com.example.scanner.NowPlayingSource
 import com.example.scanner.PoliceScannerService
 import com.example.scanner.ScannerAction
@@ -218,6 +221,7 @@ import com.example.ui.theme.BrickDark
 import com.example.ui.theme.ChalkWhite
 import com.example.ui.theme.ConcreteSurface
 import com.example.ui.theme.CrimsonGlow
+import com.example.ui.theme.KrappyLifeTheme
 import com.example.ui.theme.DimSlate
 import com.example.ui.theme.NeonRed
 import com.example.ui.theme.RainCyan
@@ -244,6 +248,7 @@ enum class GameTab(val label: String, val icon: ImageVector) {
     LA_POUBELLE("BISTRO", Icons.Default.Restaurant),
     HOLLYWOOD_STATION("STATION", Icons.Default.LocalPolice),
     SKYSCRAPER("HUB", Icons.Default.Apartment),
+    TERRITORY("TURF", Icons.Default.Security),
     ACHIEVEMENTS("BADGES", Icons.Default.EmojiEvents),
     CLOUD_SYNC("SYNC", Icons.Default.CloudSync),
     ADMIN("ADMIN", Icons.Default.Build),
@@ -286,7 +291,8 @@ fun MainGameScreen(
     val (storedWebhook, storedAutoSync) = remember { DiscordPresenceManager.loadPrefs(context) }
     var gameSettings by remember {
         mutableStateOf(
-            GameSettings(
+            GameSettingsStore.load(
+                context = context,
                 discordWebhookUrl = storedWebhook,
                 discordAutoSync = storedAutoSync,
             )
@@ -370,26 +376,29 @@ fun MainGameScreen(
             LaunchedEffect(save.weather, session.isSleeping) {
                 soundManager.updateAmbience(WeatherType.fromRaw(save.weather), session.isSleeping)
             }
-            CompositionLocalProvider(LocalSoundEffectManager provides soundEffectManager) {
-                MainGameContent(
-                    save = save,
-                    session = session,
-                    syncStatus = syncStatus,
-                    catalog = catalog,
-                    viewModel = viewModel,
-                    soundManager = soundManager,
-                    sfxManager = soundEffectManager,
-                    sprayCanHaptics = sprayCanHaptics,
-                    settings = gameSettings,
-                    onSettingsChanged = { updated ->
-                        gameSettings = updated
-                        soundEffectManager.updateSettings(updated)
-                    },
-                    currentUserId = currentUserId,
-                    currentUserEmail = currentUserEmail,
-                    onSignedOut = onSignedOut,
-                    modifier = modifier,
-                )
+            KrappyLifeTheme(visualStyle = gameSettings.visualStyle) {
+                CompositionLocalProvider(LocalSoundEffectManager provides soundEffectManager) {
+                    MainGameContent(
+                        save = save,
+                        session = session,
+                        syncStatus = syncStatus,
+                        catalog = catalog,
+                        viewModel = viewModel,
+                        soundManager = soundManager,
+                        sfxManager = soundEffectManager,
+                        sprayCanHaptics = sprayCanHaptics,
+                        settings = gameSettings,
+                        onSettingsChanged = { updated ->
+                            gameSettings = updated
+                            GameSettingsStore.save(context, updated)
+                            soundEffectManager.updateSettings(updated)
+                        },
+                        currentUserId = currentUserId,
+                        currentUserEmail = currentUserEmail,
+                        onSignedOut = onSignedOut,
+                        modifier = modifier,
+                    )
+                }
             }
         }
     }
@@ -621,6 +630,7 @@ private fun MainGameContent(
             GameTab.LA_POUBELLE -> "La Poubelle Bistro"
             GameTab.HOLLYWOOD_STATION -> "Hollywood Police Station"
             GameTab.SKYSCRAPER -> "Skyscraper TV Hub"
+            GameTab.TERRITORY -> "Gang Territory HQ"
             GameTab.ACHIEVEMENTS -> "Viewing Achievements & Badges"
             GameTab.CLOUD_SYNC -> "Checking Cloud Save Status"
             GameTab.ADMIN -> "Admin Control Panel"
@@ -1062,43 +1072,6 @@ private fun MainGameContent(
                                     .padding(start = 10.dp),
                             )
 
-                            if (lakersGameState.isCelebrationActive && !hasExpandedDoorwayPopup) {
-                                Surface(
-                                    color = Color(0xFF552583).copy(alpha = 0.92f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.5.dp, Color(0xFFFDB927)),
-                                    modifier = Modifier
-                                        .clickable {
-                                            LakersGameSyncManager.refresh(scope)
-                                            sfxManager.playLakersCelebration()
-                                        }
-                                        .padding(horizontal = 10.dp)
-                                        .testTag("lakers_celebration_banner"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.EmojiEvents,
-                                            contentDescription = "Lakers Win Celebration",
-                                            tint = Color(0xFFFDB927),
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = "LA SYNC: ${lakersGameState.summaryText}",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 10.sp,
-                                            ),
-                                            color = Color(0xFFFDB927),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
                         }
 
                         // Doorway Event Alert Notification & Popup (Police, DoorDash, Neighbor)
@@ -1490,6 +1463,18 @@ private fun MainGameContent(
                             syncedPlatform = session.globalTvPlatform,
                             syncedUrl = session.globalTvUrl,
                             tickerMessage = session.serverAnnouncementTicker,
+                        )
+                    }
+
+                    GameTab.TERRITORY -> {
+                        TerritoryManagementScreen(
+                            save = save,
+                            onBack = { currentTab = GameTab.APARTMENT },
+                            onCollectAllCash = { viewModel.collectAllTerritoryCash() },
+                            onCollectBlockCash = { blockId -> viewModel.collectBlockTerritoryCash(blockId) },
+                            onUpgradeBlock = { blockId -> viewModel.upgradeTerritoryBlock(blockId) },
+                            onHireEnforcer = { blockId, role -> viewModel.hireTerritoryEnforcer(blockId, role) },
+                            onTurfWarVictory = { blockId, score -> viewModel.winTurfWar(blockId, score) },
                         )
                     }
 
@@ -2117,9 +2102,9 @@ private fun MainGameContent(
             },
         )
 
-        // Gritty CRT Retro Scanline & Phosphor Visual Overlay (Draped over the entire screen)
+        // Visual Style Overlay (NONE when CLEAN; Scan Lines, Retro CRT, or 8-Bit Pixel Grid when selected)
         RetroScanlineOverlay(
-            enabled = settings.crtScanlinesEnabled,
+            visualStyle = settings.visualStyle,
         )
     }
 }
@@ -2843,6 +2828,20 @@ private fun MainGameDialogsOverlay(
                     sfxManager.playSprayHiss()
                     sprayCanHaptics.triggerCanClackPulse()
                 }
+            },
+            onSprayCustomTag = { design ->
+                sfxManager.playSprayCanClack()
+                sfxManager.playSprayHiss()
+                sprayCanHaptics.triggerCanClackPulse()
+                sprayCanHaptics.triggerNozzlePulse()
+                viewModel.sprayCustomGraffiti(design, context)
+                onDismissGraffiti()
+            },
+            onRemoveTag = { tagId ->
+                viewModel.removeSprayedGraffiti(tagId)
+            },
+            onClearWall = {
+                viewModel.clearAllSprayedGraffiti()
             },
         )
     }

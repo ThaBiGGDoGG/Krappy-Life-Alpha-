@@ -149,7 +149,7 @@ fun WardrobeScreen(
                         ) {
                             Icon(Icons.Default.FormatPaint, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("GRAFFITI WALL", color = Color.Black, fontWeight = FontWeight.Bold)
+                            Text("GRAFFITI & STUDIO", color = Color.Black, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

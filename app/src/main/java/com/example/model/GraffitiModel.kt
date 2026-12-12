@@ -84,8 +84,27 @@ object GraffitiCatalog {
     )
 
     fun getDefinition(id: String): GraffitiTagDefinition? {
-        return TAGS.find { it.id == id }
+        val staticDef = TAGS.find { it.id == id }
+        if (staticDef != null) return staticDef
+
+        if (id.startsWith(CustomGraffitiDesign.ID_PREFIX)) {
+            val custom = CustomGraffitiStore.getDesign(id)
+            if (custom != null) {
+                return GraffitiTagDefinition(
+                    id = custom.id,
+                    name = custom.name,
+                    cost = custom.cost,
+                    streetCredBonus = custom.streetCredBonus,
+                    primaryColorHex = custom.primaryColorHex,
+                    secondaryColorHex = custom.secondaryColorHex,
+                    symbolType = "CUSTOM",
+                )
+            }
+        }
+        return null
     }
+
+    fun isCustomTagId(id: String): Boolean = id.startsWith(CustomGraffitiDesign.ID_PREFIX)
 }
 
 object GraffitiStickerCatalog {

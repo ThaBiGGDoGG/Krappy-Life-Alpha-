@@ -6,6 +6,8 @@ import com.example.model.CashTransaction
 import com.example.model.DailyMission
 import com.example.model.InventorySlot
 import com.example.model.KrappySave
+import com.example.model.TerritoryBlockState
+import com.example.model.TerritoryCatalog
 import com.example.model.WeatherType
 import org.json.JSONArray
 import org.json.JSONObject
@@ -213,6 +215,8 @@ class LocalSaveBackupStore(context: Context) {
             put("pendingJunkCash", save.pendingJunkCash)
             put("pendingJunkCount", save.pendingJunkCount)
             put("lastJunkCollectEpochMs", save.lastJunkCollectEpochMs)
+            put("territoryBlocks", serializeTerritories(save.territoryBlocks))
+            put("lastTerritoryTickEpochMs", save.lastTerritoryTickEpochMs)
         }
     }
 
@@ -293,7 +297,47 @@ class LocalSaveBackupStore(context: Context) {
             pendingJunkCash = json.optLong("pendingJunkCash", 0L).coerceAtLeast(0L),
             pendingJunkCount = json.optLong("pendingJunkCount", 0L).coerceAtLeast(0L),
             lastJunkCollectEpochMs = json.optLong("lastJunkCollectEpochMs", 0L).coerceAtLeast(0L),
+            territoryBlocks = parseTerritories(json.optJSONArray("territoryBlocks")),
+            lastTerritoryTickEpochMs = json.optLong("lastTerritoryTickEpochMs", 0L).coerceAtLeast(0L),
         )
+    }
+
+    private fun serializeTerritories(blocks: List<TerritoryBlockState>): JSONArray {
+        return JSONArray().apply {
+            blocks.forEach { b ->
+                put(
+                    JSONObject().apply {
+                        put("blockId", b.blockId)
+                        put("level", b.level)
+                        put("isControlled", b.isControlled)
+                        put("controlPercent", b.controlPercent)
+                        put("accumulatedCash", b.accumulatedCash)
+                        put("enforcerRole", b.enforcerRole)
+                        put("lastCollectEpochMs", b.lastCollectEpochMs)
+                        put("raidThreatPercent", b.raidThreatPercent)
+                    },
+                )
+            }
+        }
+    }
+
+    private fun parseTerritories(arr: JSONArray?): List<TerritoryBlockState> {
+        if (arr == null || arr.length() == 0) return TerritoryCatalog.defaultStates()
+        val list = ArrayList<TerritoryBlockState>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            list += TerritoryBlockState(
+                blockId = obj.optString("blockId", ""),
+                level = obj.optInt("level", 1).coerceIn(1, 10),
+                isControlled = obj.optBoolean("isControlled", false),
+                controlPercent = obj.optInt("controlPercent", 0).coerceIn(0, 100),
+                accumulatedCash = obj.optLong("accumulatedCash", 0L).coerceAtLeast(0L),
+                enforcerRole = obj.optString("enforcerRole", "NONE"),
+                lastCollectEpochMs = obj.optLong("lastCollectEpochMs", 0L),
+                raidThreatPercent = obj.optInt("raidThreatPercent", 0),
+            )
+        }
+        return list
     }
 
     private fun parseStringList(arr: JSONArray?, fallback: List<String>): List<String> {

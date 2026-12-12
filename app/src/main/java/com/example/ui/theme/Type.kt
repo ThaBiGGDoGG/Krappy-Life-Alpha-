@@ -74,3 +74,25 @@ val Typography = Typography(
         lineHeight = 12.sp,
     ),
 )
+
+val RetroTypography = Typography(
+    displaySmall = Typography.displaySmall.copy(fontFamily = Vt323Family, fontSize = 28.sp, lineHeight = 32.sp),
+    headlineMedium = Typography.headlineMedium.copy(fontFamily = Vt323Family, fontSize = 23.sp, lineHeight = 27.sp),
+    titleMedium = Typography.titleMedium.copy(fontFamily = Vt323Family, fontSize = 18.sp, lineHeight = 22.sp),
+    titleSmall = Typography.titleSmall.copy(fontFamily = Vt323Family, fontSize = 15.sp, lineHeight = 18.sp),
+    bodyLarge = Typography.bodyLarge.copy(fontFamily = Vt323Family, fontSize = 18.sp, lineHeight = 22.sp),
+    bodyMedium = Typography.bodyMedium.copy(fontFamily = Vt323Family, fontSize = 15.sp, lineHeight = 19.sp),
+    labelLarge = Typography.labelLarge.copy(fontFamily = Vt323Family, fontSize = 15.sp, lineHeight = 18.sp),
+    labelSmall = Typography.labelSmall.copy(fontFamily = Vt323Family, fontSize = 12.sp, lineHeight = 14.sp),
+)
+
+val PixelTypography = Typography(
+    displaySmall = Typography.displaySmall.copy(fontFamily = SilkscreenFamily, letterSpacing = 0.8.sp),
+    headlineMedium = Typography.headlineMedium.copy(fontFamily = SilkscreenFamily, letterSpacing = 0.6.sp),
+    titleMedium = Typography.titleMedium.copy(fontFamily = SilkscreenFamily, letterSpacing = 0.6.sp),
+    titleSmall = Typography.titleSmall.copy(fontFamily = SilkscreenFamily, fontWeight = FontWeight.Bold),
+    bodyLarge = Typography.bodyLarge.copy(fontFamily = SilkscreenFamily, fontSize = 11.sp, lineHeight = 16.sp),
+    bodyMedium = Typography.bodyMedium.copy(fontFamily = SilkscreenFamily, fontSize = 10.sp, lineHeight = 14.sp),
+    labelLarge = Typography.labelLarge.copy(fontFamily = SilkscreenFamily, letterSpacing = 0.5.sp),
+    labelSmall = Typography.labelSmall.copy(fontFamily = SilkscreenFamily, fontWeight = FontWeight.Bold),
+)

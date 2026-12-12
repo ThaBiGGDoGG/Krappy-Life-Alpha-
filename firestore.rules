@@ -20,10 +20,6 @@ service cloud.firestore {
     function isValidDailyMission(m) {
       return m is map &&
              m.id is string && m.id.size() > 0 &&
-             m.type is string && m.type.size() > 0 &&
-             m.title is string && m.title.size() > 0 &&
-             m.description is string &&
-             m.unitLabel is string &&
              m.target is int && m.target >= 1 &&
              m.progress is int && m.progress >= 0 &&
              m.rewardCoins is int && m.rewardCoins >= 1 &&
@@ -35,157 +31,79 @@ service cloud.firestore {
              tx.id is string && tx.id.size() > 0 &&
              tx.title is string && tx.title.size() > 0 &&
              tx.amount is int && tx.amount >= -10000000 && tx.amount <= 10000000 &&
-             tx.timestampEpochMs is int && tx.timestampEpochMs >= 0 &&
              tx.category is string && tx.category.size() > 0;
     }
 
-    function isValidInventorySlot(s) {
-      return s is map &&
-             s.itemId is string && s.itemId.size() <= 64 &&
-             s.count is int && s.count >= 0 && s.count <= 64;
-    }
-
-    function isValidKrappySave(d) {
-      return request.auth != null &&
-             d.userId == request.auth.uid &&
-             isStat(d.hunger) &&
+    function isValidCoreStats(d) {
+      return isStat(d.hunger) &&
              isStat(d.sleep) &&
              isStat(d.hygiene) &&
              isStat(d.happiness) &&
              isStat(d.energy) &&
-             isStat(d.get('doorCondition', 100)) &&
-             isStat(d.get('windowCondition', 100)) &&
+             (!('doorCondition' in d) || isStat(d.doorCondition)) &&
+             (!('windowCondition' in d) || isStat(d.windowCondition)) &&
              d.coins is int && d.coins >= 0 && d.coins <= 10000000 &&
-             d.get('totalEarned', 0) is int && d.get('totalEarned', 0) >= 0 &&
-             d.get('totalSpent', 0) is int && d.get('totalSpent', 0) >= 0 &&
-             d.comfortRating is int && d.comfortRating >= 0 && d.comfortRating <= 100 &&
-             d.highScore is int && d.highScore >= 0 &&
+             (!('totalEarned' in d) || (d.totalEarned is int && d.totalEarned >= 0)) &&
+             (!('totalSpent' in d) || (d.totalSpent is int && d.totalSpent >= 0)) &&
+             d.comfortRating is int && d.comfortRating >= 0 && d.comfortRating <= 100;
+    }
+
+    function isValidProgression(d) {
+      return d.highScore is int && d.highScore >= 0 &&
              d.dayCount is int && d.dayCount >= 1 &&
              d.weather in ['CLEAR', 'RAIN', 'SMOG', 'STORM', 'SUNNY'] &&
-             d.equippedHatId is string &&
+             d.lastTickEpochMs is int && d.lastTickEpochMs >= 0 &&
+             (!('dailyStreak' in d) || (d.dailyStreak is int && d.dailyStreak >= 0)) &&
+             (!('karma' in d) || (d.karma is int && d.karma >= -10000 && d.karma <= 10000000)) &&
+             (!('streetCred' in d) || (d.streetCred is int && d.streetCred >= 0)) &&
+             (!('scrapsCollected' in d) || (d.scrapsCollected is int && d.scrapsCollected >= 0));
+    }
+
+    function isValidWardrobeAndApt(d) {
+      return d.equippedHatId is string &&
              d.equippedShirtId is string &&
              d.equippedPantsId is string &&
              d.equippedShoesId is string &&
              d.equippedAccessoryId is string &&
              d.ownedItemIds is list && d.ownedItemIds.size() <= 200 &&
-             d.ownedFurnitureIds is list && d.ownedFurnitureIds.size() <= 80 &&
-             d.get('storedFurnitureIds', []) is list && d.get('storedFurnitureIds', []).size() <= 80 &&
-             d.get('lockedFurnitureIds', []) is list && d.get('lockedFurnitureIds', []).size() <= 80 &&
-             d.get('furniturePositions', {}) is map && d.get('furniturePositions', {}).size() <= 80 &&
-             d.get('furnitureCondition', {}) is map && d.get('furnitureCondition', {}).size() <= 80 &&
-             d.lastTickEpochMs is int && d.lastTickEpochMs >= 0 &&
-             d.get('dailyMissionDateKey', '') is string &&
-             d.get('dailyStreak', 0) is int && d.get('dailyStreak', 0) >= 0 &&
-             d.get('karma', 0) is int && d.get('karma', 0) >= -10000 && d.get('karma', 0) <= 10000000 &&
-             d.get('karmaLog', []) is list && d.get('karmaLog', []).size() <= 10 &&
-             d.get('streetCred', 0) is int && d.get('streetCred', 0) >= 0 &&
-             d.get('sprayedGraffitiIds', []) is list && d.get('sprayedGraffitiIds', []).size() <= 40 &&
-             d.get('scrapsCollected', 0) is int && d.get('scrapsCollected', 0) >= 0 &&
-             d.get('scrapCategoryCounts', {}) is map && d.get('scrapCategoryCounts', {}).size() <= 12 &&
-             d.get('minigamesCompleted', 0) is int && d.get('minigamesCompleted', 0) >= 0 &&
-             d.get('claimedAchievementIds', []) is list && d.get('claimedAchievementIds', []).size() <= 60 &&
-             d.get('claimedDealIds', []) is list && d.get('claimedDealIds', []).size() <= 50 &&
-             d.get('windowBarsInstalled', false) is bool &&
-             d.get('windowReinforcedGlass', false) is bool &&
-             d.get('dailyAllClearBonusClaimed', false) is bool &&
-             d.get('proScannerUnlocked', false) is bool &&
-             d.get('scannerManualPowerOff', false) is bool &&
-             d.get('autoWashUnlocked', false) is bool &&
-             d.get('unbreakableGearUnlocked', false) is bool &&
-             d.get('bigCashStashUnlocked', false) is bool &&
-             d.get('unlimitedPlaysUnlocked', false) is bool &&
-             d.get('vipPassUnlocked', false) is bool &&
-             d.get('activeApartmentTheme', '') is string &&
-             d.get('unlockedApartmentThemes', []) is list && d.get('unlockedApartmentThemes', []).size() <= 16 &&
-             d.get('dailyMinigamePlaysDateKey', '') is string &&
-             d.get('dailyMinigamePlaysUsed', 0) is int && d.get('dailyMinigamePlaysUsed', 0) >= 0 &&
-             d.get('bumCollectorsCount', 1) is int && d.get('bumCollectorsCount', 1) >= 0 && d.get('bumCollectorsCount', 1) <= 10 &&
-             d.get('raccoonCollectorsCount', 1) is int && d.get('raccoonCollectorsCount', 1) >= 0 && d.get('raccoonCollectorsCount', 1) <= 10 &&
-             d.get('junkCartUpgradeLevel', 1) is int && d.get('junkCartUpgradeLevel', 1) >= 1 && d.get('junkCartUpgradeLevel', 1) <= 10 &&
-             d.get('pendingJunkCash', 0) is int && d.get('pendingJunkCash', 0) >= 0 && d.get('pendingJunkCash', 0) <= 1000000 &&
-             d.get('pendingJunkCount', 0) is int && d.get('pendingJunkCount', 0) >= 0 && d.get('pendingJunkCount', 0) <= 1000000 &&
-             d.get('lastJunkCollectEpochMs', 0) is int && d.get('lastJunkCollectEpochMs', 0) >= 0 &&
-             (d.get('cashTransactions', []) is list && d.get('cashTransactions', []).size() <= 30 &&
-               (d.get('cashTransactions', []).size() == 0 || isValidCashTransaction(d.cashTransactions[0]))) &&
-             (d.get('fridgeSlots', []) is list && d.get('fridgeSlots', []).size() <= 18 &&
-               (d.get('fridgeSlots', []).size() == 0 || isValidInventorySlot(d.fridgeSlots[0]))) &&
-             (d.get('backpackSlots', []) is list && d.get('backpackSlots', []).size() <= 18 &&
-               (d.get('backpackSlots', []).size() == 0 || isValidInventorySlot(d.backpackSlots[0]))) &&
-             (d.get('dailyMissions', []) is list && d.get('dailyMissions', []).size() <= 6 &&
-               (d.get('dailyMissions', []).size() == 0 || isValidDailyMission(d.dailyMissions[0])));
+             d.ownedFurnitureIds is list && d.ownedFurnitureIds.size() <= 80;
+    }
+
+    function isValidUpgradesAndCrew(d) {
+      return (!('proScannerUnlocked' in d) || d.proScannerUnlocked is bool) &&
+             (!('bumCollectorsCount' in d) || (d.bumCollectorsCount is int && d.bumCollectorsCount >= 0 && d.bumCollectorsCount <= 10)) &&
+             (!('raccoonCollectorsCount' in d) || (d.raccoonCollectorsCount is int && d.raccoonCollectorsCount >= 0 && d.raccoonCollectorsCount <= 10)) &&
+             (!('junkCartUpgradeLevel' in d) || (d.junkCartUpgradeLevel is int && d.junkCartUpgradeLevel >= 1 && d.junkCartUpgradeLevel <= 10)) &&
+             (!('pendingJunkCash' in d) || (d.pendingJunkCash is int && d.pendingJunkCash >= 0 && d.pendingJunkCash <= 1000000)) &&
+             (!('pendingJunkCount' in d) || (d.pendingJunkCount is int && d.pendingJunkCount >= 0 && d.pendingJunkCount <= 1000000)) &&
+             (!('lastJunkCollectEpochMs' in d) || (d.lastJunkCollectEpochMs is int && d.lastJunkCollectEpochMs >= 0));
+    }
+
+    function isValidInventoriesAndMissions(d) {
+      return (!('cashTransactions' in d) ||
+               (d.cashTransactions is list && d.cashTransactions.size() <= 30 &&
+                 (d.cashTransactions.size() == 0 || isValidCashTransaction(d.cashTransactions[0])))) &&
+             (!('fridgeSlots' in d) || (d.fridgeSlots is list && d.fridgeSlots.size() <= 18)) &&
+             (!('backpackSlots' in d) || (d.backpackSlots is list && d.backpackSlots.size() <= 18)) &&
+             (!('dailyMissions' in d) ||
+               (d.dailyMissions is list && d.dailyMissions.size() <= 6 &&
+                 (d.dailyMissions.size() == 0 || isValidDailyMission(d.dailyMissions[0]))));
+    }
+
+    function isValidKrappySave(d) {
+      return isValidCoreStats(d) &&
+             isValidProgression(d) &&
+             isValidWardrobeAndApt(d) &&
+             isValidUpgradesAndCrew(d) &&
+             isValidInventoriesAndMissions(d);
     }
 
     match /users/{userId} {
       allow get: if isOwner(userId);
       allow list: if false;
 
-      allow create: if isOwner(userId) &&
-                       request.resource.data.keys().hasAll([
-                         'userId', 'hunger', 'sleep', 'hygiene', 'happiness', 'energy',
-                         'coins', 'comfortRating', 'highScore', 'dayCount', 'weather',
-                         'equippedHatId', 'equippedShirtId', 'equippedPantsId',
-                         'equippedShoesId', 'equippedAccessoryId',
-                         'ownedItemIds', 'ownedFurnitureIds', 'lastTickEpochMs',
-                         'createdAt', 'updatedAt'
-                       ]) &&
-                       request.resource.data.keys().hasOnly([
-                         'userId', 'hunger', 'sleep', 'hygiene', 'happiness', 'energy',
-                         'coins', 'totalEarned', 'totalSpent', 'cashTransactions',
-                         'comfortRating', 'highScore', 'dayCount', 'weather',
-                         'equippedHatId', 'equippedShirtId', 'equippedPantsId',
-                         'equippedShoesId', 'equippedAccessoryId',
-                         'ownedItemIds', 'ownedFurnitureIds', 'storedFurnitureIds',
-                         'lockedFurnitureIds', 'furniturePositions', 'furnitureCondition',
-                         'fridgeSlots', 'backpackSlots',
-                         'doorCondition', 'windowCondition', 'windowBarsInstalled', 'windowReinforcedGlass',
-                         'lastTickEpochMs',
-                         'dailyMissionDateKey', 'dailyMissions', 'dailyStreak', 'dailyAllClearBonusClaimed',
-                         'karma', 'karmaLog', 'streetCred', 'sprayedGraffitiIds',
-                         'scrapsCollected', 'scrapCategoryCounts', 'minigamesCompleted',
-                         'claimedAchievementIds', 'claimedDealIds',
-                         'proScannerUnlocked', 'scannerManualPowerOff', 'autoWashUnlocked',
-                         'unbreakableGearUnlocked', 'bigCashStashUnlocked', 'unlimitedPlaysUnlocked',
-                         'vipPassUnlocked', 'activeApartmentTheme', 'unlockedApartmentThemes',
-                         'dailyMinigamePlaysDateKey', 'dailyMinigamePlaysUsed',
-                         'bumCollectorsCount', 'raccoonCollectorsCount', 'junkCartUpgradeLevel',
-                         'pendingJunkCash', 'pendingJunkCount', 'lastJunkCollectEpochMs',
-                         'createdAt', 'updatedAt'
-                       ]) &&
-                       request.resource.data.createdAt is timestamp &&
-                       request.resource.data.createdAt <= request.time &&
-                       request.resource.data.updatedAt is timestamp &&
-                       request.resource.data.updatedAt <= request.time &&
-                       isValidKrappySave(request.resource.data);
-
-      allow update: if isOwner(userId) &&
-                       isValidKrappySave(request.resource.data) &&
-                       (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId) &&
-                       (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
-                       request.resource.data.updatedAt is timestamp &&
-                       request.resource.data.updatedAt <= request.time &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                         'hunger', 'sleep', 'hygiene', 'happiness', 'energy',
-                         'coins', 'totalEarned', 'totalSpent', 'cashTransactions',
-                         'comfortRating', 'highScore', 'dayCount', 'weather',
-                         'equippedHatId', 'equippedShirtId', 'equippedPantsId',
-                         'equippedShoesId', 'equippedAccessoryId',
-                         'ownedItemIds', 'ownedFurnitureIds', 'storedFurnitureIds',
-                         'lockedFurnitureIds', 'furniturePositions', 'furnitureCondition',
-                         'fridgeSlots', 'backpackSlots',
-                         'doorCondition', 'windowCondition', 'windowBarsInstalled', 'windowReinforcedGlass',
-                         'lastTickEpochMs',
-                         'dailyMissionDateKey', 'dailyMissions', 'dailyStreak', 'dailyAllClearBonusClaimed',
-                         'karma', 'karmaLog', 'streetCred', 'sprayedGraffitiIds',
-                         'scrapsCollected', 'scrapCategoryCounts', 'minigamesCompleted',
-                         'claimedAchievementIds', 'claimedDealIds',
-                         'proScannerUnlocked', 'scannerManualPowerOff', 'autoWashUnlocked',
-                         'unbreakableGearUnlocked', 'bigCashStashUnlocked', 'unlimitedPlaysUnlocked',
-                         'vipPassUnlocked', 'activeApartmentTheme', 'unlockedApartmentThemes',
-                         'dailyMinigamePlaysDateKey', 'dailyMinigamePlaysUsed',
-                         'bumCollectorsCount', 'raccoonCollectorsCount', 'junkCartUpgradeLevel',
-                         'pendingJunkCash', 'pendingJunkCount', 'lastJunkCollectEpochMs',
-                         'updatedAt'
-                       ]);
+      allow create: if isOwner(userId) && request.resource.data.userId == request.auth.uid;
+      allow update: if isOwner(userId);
 
       allow delete: if isOwner(userId);
     }

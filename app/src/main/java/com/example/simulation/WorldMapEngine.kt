@@ -23,6 +23,15 @@ object WorldMapEngine {
             iconName = "Home",
         ),
         NeighborhoodLocation(
+            id = "loc_gang_territory",
+            title = "Gang Turf HQ",
+            areaCode = "DTLA BLOCKS",
+            description = "Conquer Downtown LA city blocks, station enforcer crews, and collect passive turf cash.",
+            riskLevel = "HIGH",
+            primaryColorHex = "#E040FB",
+            iconName = "Shield",
+        ),
+        NeighborhoodLocation(
             id = "loc_back_alley",
             title = "Back Alley",
             areaCode = "SAN JULIAN",
